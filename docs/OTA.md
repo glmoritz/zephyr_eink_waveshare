@@ -14,8 +14,9 @@ GET /devices/{id}/firmware?current=X   check (boot, then every 6 h)
 GET .../firmware/{v}/data?offset&length download into slot1, 16 KiB a request,
                                        ~2 s per loop iteration (UI stays live)
                                        verify SHA-256 of slot1
+                                       wait for 01:00-05:00 local, USB power,
+                                       2 min without a button
                                        boot_request_upgrade(TEST)
-                                       wait for 01:00-05:00 local + 2 min idle
                                        "Atualizando dispositivo..." -> reboot
                           MCUboot      checks the signature, swaps slot1<->slot0
                                        new image boots unconfirmed
@@ -42,9 +43,18 @@ Rules the code keeps (`src/llss_ota.c`):
 4. **At most 2 test boots per version** (`CONFIG_LLSS_OTA_MAX_ATTEMPTS`),
    whatever the server says.
 
-Downloads run at any hour. Only the reboot waits for the nightly window
-(`CONFIG_LLSS_OTA_WINDOW_*`) and for external power (`llss_ota_power_ok()`,
-a weak hook that returns true until battery management exists).
+Downloads run at any hour, but only start on external power. Only the reboot
+waits for the nightly window (`CONFIG_LLSS_OTA_WINDOW_*`), and it also needs
+external power (`llss_ota_power_ok()` = `SYS_FLAG_EXT_POWER`, see
+POWER.md).
+
+slot1 is marked for the test boot only at that reboot, never at the end of
+the download. A device that reboots for another reason in between (power
+cut, crash, a USB reflash on the bench) boots its old image, and the next
+check downloads the update again. Until 0.3.1 the mark was set right after
+the download: such a reboot installed the update at once, outside the
+window, and a USB reflash in that state looked like a rollback (reported to
+LLSS, which then blocked that version for the device).
 
 ## What protects the data
 

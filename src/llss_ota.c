@@ -151,8 +151,8 @@ static int hex_to_bytes(const char *hex, uint8_t *out, size_t out_len)
 	return 0;
 }
 
-/* No battery management yet: the board is always on external power. The
- * battery/power module overrides this (non-weak definition) once it exists. */
+/* Fallback for a build without the power monitor: assume external power.
+ * power_monitor.c overrides it (USB present). */
 __weak bool llss_ota_power_ok(void)
 {
 	return true;
@@ -366,28 +366,15 @@ static int finish_download(void)
 		return 0;
 	}
 
-	/* Signature is MCUboot's job, at the swap: an image not signed with
-	 * the product key is never booted. */
-	rc = boot_request_upgrade(BOOT_UPGRADE_TEST);
-	if (rc != 0) {
-		LOG_ERR("boot_request_upgrade: %d", rc);
-		abort_download("could not mark slot1 for test");
-		return 0;
-	}
-
-	if (strcmp(attempt_ver, offer.version) != 0) {
-		set_str(attempt_ver, sizeof(attempt_ver), offer.version);
-		attempt_count = 0;
-		save_str("ota/att_ver", attempt_ver);
-	}
-	attempt_count++;
-	(void)settings_save_one("ota/att_n", &attempt_count, sizeof(attempt_count));
-	set_str(pending_ver, sizeof(pending_ver), offer.version);
-	save_str("ota/pending", pending_ver);
-
-	LOG_INF("Firmware %s verified; test boot %u/%d requested, rebooting "
-		"after %d s without button presses",
-		offer.version, attempt_count, CONFIG_LLSS_OTA_MAX_ATTEMPTS,
+	/* slot1 is NOT marked for a test boot yet: that happens right before
+	 * the reboot (reboot_if_idle()). Marked now, any reboot before the
+	 * window (power cut, crash, USB reflash) would install it at once,
+	 * outside the window and possibly on battery. Unmarked, such a reboot
+	 * boots the old image and the next check downloads again. */
+	LOG_INF("Firmware %s verified; installs %02d:00-%02d:00 on external "
+		"power after %d s without button presses",
+		offer.version, CONFIG_LLSS_OTA_WINDOW_START_HOUR,
+		CONFIG_LLSS_OTA_WINDOW_END_HOUR,
 		CONFIG_LLSS_OTA_IDLE_BEFORE_REBOOT_S);
 	phase = OTA_REBOOT_PENDING;
 	return 0;
@@ -451,6 +438,28 @@ static void reboot_if_idle(void)
 	    OTA_MS(CONFIG_LLSS_OTA_IDLE_BEFORE_REBOOT_S)) {
 		return;
 	}
+
+	/* Signature is MCUboot's job, at the swap: an image not signed with
+	 * the product key is never booted. */
+	int rc = boot_request_upgrade(BOOT_UPGRADE_TEST);
+
+	if (rc != 0) {
+		LOG_ERR("boot_request_upgrade: %d", rc);
+		abort_download("could not mark slot1 for test");
+		return;
+	}
+
+	if (strcmp(attempt_ver, offer.version) != 0) {
+		set_str(attempt_ver, sizeof(attempt_ver), offer.version);
+		attempt_count = 0;
+		save_str("ota/att_ver", attempt_ver);
+	}
+	attempt_count++;
+	(void)settings_save_one("ota/att_n", &attempt_count, sizeof(attempt_count));
+	set_str(pending_ver, sizeof(pending_ver), offer.version);
+	save_str("ota/pending", pending_ver);
+	LOG_INF("Test boot %u/%d of %s requested", attempt_count,
+		CONFIG_LLSS_OTA_MAX_ATTEMPTS, offer.version);
 
 	char body[48];
 
