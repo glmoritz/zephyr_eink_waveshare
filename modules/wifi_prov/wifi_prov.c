@@ -329,6 +329,40 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 	}
 }
 
+/* Publish the app-level CONNECTED state (which sets SYS_FLAG_WIFI_READY via the
+ * state callback and releases the LLSS thread) the moment we hold a usable IP
+ * while associated. Holding an IP — not the bare L2 association — is the real
+ * "the process can go on" edge, and it may arrive by ANY path: boot sta_connect,
+ * a reconnect retry, or a DHCP lease that lands *after* sta_connect already gave
+ * up its bounded IP wait. Resilient to the address family the network offers:
+ * v4-only, v6-only or dual-stack — whichever we have is published. Server
+ * reachability is a separate, higher layer tested by the LLSS thread using
+ * whatever connectivity exists at request time.
+ *
+ * Runs from the net_mgmt callback context (same as the ipv6 re-fire it
+ * replaces). Guarded so it never fires for the provisioning-AP iface's own
+ * address, nor before the STA link is actually associated. */
+static void sta_publish_connected(void)
+{
+	char combined[NET_IPV4_ADDR_LEN + 3 + NET_IPV6_ADDR_LEN];
+
+	if (!atomic_get(&sta_link_up) || prov_state == WIFI_PROV_AP_ACTIVE) {
+		return;
+	}
+	if (!ip_str[0] && !ip6_str[0]) {
+		return;
+	}
+
+	if (ip_str[0] && ip6_str[0]) {
+		snprintf(combined, sizeof(combined), "%s / %s", ip_str, ip6_str);
+	} else {
+		snprintf(combined, sizeof(combined), "%s",
+			 ip_str[0] ? ip_str : ip6_str);
+	}
+
+	set_state(WIFI_PROV_CONNECTED, combined);
+}
+
 static void ipv4_event_handler(struct net_mgmt_event_callback *cb,
 				uint64_t mgmt_event, struct net_if *iface)
 {
@@ -348,6 +382,7 @@ static void ipv4_event_handler(struct net_mgmt_event_callback *cb,
 		LOG_INF("Got IPv4: %s", ip_str);
 		ensure_dns_context_active(iface);
 		k_sem_give(&sem_ip_ready);
+		sta_publish_connected();
 	}
 }
 
@@ -381,14 +416,9 @@ static void ipv6_event_handler(struct net_mgmt_event_callback *cb,
 
 		k_sem_give(&sem_ip6_ready);
 
-		/* Re-fire CONNECTED so the UI updates when IPv6 arrives late */
-		if (prov_state == WIFI_PROV_CONNECTED) {
-			char combined[NET_IPV4_ADDR_LEN + 2 + NET_IPV6_ADDR_LEN];
-
-			snprintf(combined, sizeof(combined),
-				 "%s / %s", ip_str, ip6_str);
-			set_state(WIFI_PROV_CONNECTED, combined);
-		}
+		/* Publishes CONNECTED on the first usable IP and also refreshes
+		 * the UI string when IPv6 arrives late on an already-up link. */
+		sta_publish_connected();
 		return;
 	}
 }
@@ -527,14 +557,23 @@ static void wifi_reconnect_thread(void *a, void *b, void *c)
 
 		uint32_t backoff_s = RECONNECT_BASE_S;
 
-		while (!atomic_get(&sta_link_up)) {
-			LOG_WRN("WiFi down — retrying %s in %u s",
+		/* Loop until we are FULLY connected (association + a usable IP,
+		 * i.e. prov_state == CONNECTED), not merely associated. A bare
+		 * association (sta_link_up) is a false finish line: the STA can
+		 * associate but then get a slow/failed DHCP, so sta_connect()
+		 * times out and returns an error — yet sta_link_up is already 1.
+		 * Keying the loop off sta_link_up would exit here and park the
+		 * thread forever with SYS_FLAG_WIFI_READY never set and the UI
+		 * stuck on "Conectando", even though the IP may arrive moments
+		 * later. Retry until sta_connect() actually publishes CONNECTED. */
+		while (prov_state != WIFI_PROV_CONNECTED) {
+			LOG_WRN("WiFi not fully up — retrying %s in %u s",
 				sta_ssid, backoff_s);
 			k_msleep(backoff_s * 1000U);
 
-			/* The link may have returned on its own while we slept
-			 * (driver-level roam), in which case don't disturb it. */
-			if (atomic_get(&sta_link_up)) {
+			/* Fully recovered on its own while we slept (e.g. a
+			 * concurrent sta_connect published CONNECTED) — stand down. */
+			if (prov_state == WIFI_PROV_CONNECTED) {
 				break;
 			}
 
