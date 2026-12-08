@@ -166,6 +166,13 @@ void ui_notice_show(const char *text);
 bool ui_has_server_frame(void);
 
 /**
+ * Return true while the full-screen status splash (Conectando/Aguardando/...)
+ * is covering the main screen. Used to suppress press-feedback strip flashes,
+ * whose captured bitmap is stale while the splash hides the server frame.
+ */
+bool ui_status_overlay_visible(void);
+
+/**
  * Zero-copy frame producer API (replaces queue_display_frame).
  *
  * Fetch the next frame directly into the buffer returned here, then call

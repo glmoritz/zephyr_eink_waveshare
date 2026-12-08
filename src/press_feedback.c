@@ -352,6 +352,13 @@ void press_feedback_show(enum ui_btn btn)
 		return;
 	}
 
+	/* A full-screen status splash (Conectando/Aguardando/...) is covering
+	 * the server frame — the captured strip bitmap is stale and hidden, so
+	 * flashing it would paint a ghost of the old game UI over the splash. */
+	if (ui_status_overlay_visible()) {
+		return;
+	}
+
 	const bool is_top    = (pos->band == BAND_TOP);
 	const uint8_t mask   = is_top ? top_enabled_mask : bot_enabled_mask;
 

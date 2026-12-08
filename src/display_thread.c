@@ -143,6 +143,12 @@ static atomic_t press_fb_btn = ATOMIC_INIT(UI_BTN_NONE);
  * so protocol progress never waits on an in-flight panel refresh. */
 static atomic_t server_frame_visible = ATOMIC_INIT(0);
 
+/* True while the full-screen status splash ("Conectando", "Aguardando", ...) is
+ * covering the main screen. When it is up, the server frame is hidden and the
+ * captured button strips are stale, so press-feedback must not flash one. Read
+ * lock-free by press_feedback_show(). */
+static atomic_t status_overlay_visible = ATOMIC_INIT(0);
+
 static bool display_worker_ready;
 
 /* =========================================================================
@@ -242,6 +248,7 @@ static void main_status_set_locked(const char *icon, const char *title,
 	if (frame_img) {
 		lv_obj_add_flag(frame_img, LV_OBJ_FLAG_HIDDEN);
 	}
+	atomic_set(&status_overlay_visible, 1);
 }
 
 static void main_status_hide_locked(void)
@@ -252,6 +259,7 @@ static void main_status_hide_locked(void)
 	if (frame_img) {
 		lv_obj_clear_flag(frame_img, LV_OBJ_FLAG_HIDDEN);
 	}
+	atomic_set(&status_overlay_visible, 0);
 }
 
 /* =========================================================================
@@ -901,6 +909,11 @@ void ui_server_status_hide(void)
 bool ui_has_server_frame(void)
 {
 	return atomic_get(&server_frame_visible) != 0;
+}
+
+bool ui_status_overlay_visible(void)
+{
+	return atomic_get(&status_overlay_visible) != 0;
 }
 
 uint8_t *display_frame_write_buf(size_t *cap)
