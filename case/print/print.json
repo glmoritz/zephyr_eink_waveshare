@@ -1,0 +1,55 @@
+{
+  "model": "Case-v2.FCStd",
+  "profile": "bambu/X1C_0.4_PLA_white.config",
+
+  "tessellation": {
+    "linear_deflection_mm": 0.01,
+    "angular_deflection_deg": 5
+  },
+
+  "parts": {
+    "shell": {
+      "body": "OuterShell",
+      "rotate_xyz_deg": [180, 0, 0],
+      "note": "screen face down"
+    },
+    "support": {
+      "body": "IntermediateSupport",
+      "rotate_xyz_deg": [0, 0, 0],
+      "note": "flat"
+    },
+    "back_lid": {
+      "body": "BackLid",
+      "rotate_xyz_deg": [0, 0, 0],
+      "note": "outside face down; rib arches bridge up to 6.4 mm"
+    },
+    "top_button_bar": {
+      "body": "TopButtonBar",
+      "rotate_xyz_deg": [0, 0, 0],
+      "note": "open side down, end wings on the bed, no supports"
+    },
+    "top_caps_x7": {
+      "body": "TopButtonCaps",
+      "rotate_xyz_deg": [90, 180, 0],
+      "note": "stem down; tree supports under the flange",
+      "bambu": {
+        "enable_support": "1",
+        "support_type": "tree(auto)",
+        "support_on_build_plate_only": "1",
+        "support_remove_small_overhang": "0"
+      }
+    },
+    "front_caps_x8": {
+      "body": "FrontButtonCaps",
+      "rotate_xyz_deg": [0, 0, 0],
+      "note": "flange down"
+    }
+  },
+
+  "plates": {
+    "full": {
+      "note": "every part of one case",
+      "parts": ["shell", "support", "back_lid", "top_button_bar", "top_caps_x7", "front_caps_x8"]
+    }
+  }
+}
