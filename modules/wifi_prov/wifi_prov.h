@@ -18,12 +18,41 @@ enum wifi_prov_state {
 /** State-change callback: called from system work queue. */
 typedef void (*wifi_prov_cb_t)(enum wifi_prov_state state, const char *info);
 
+/** Address of the device on its own setup AP (the captive portal). */
+#define WIFI_PROV_AP_IP "192.168.4.1"
+
 void wifi_prov_init(wifi_prov_cb_t cb);
+
+/**
+ * Start WiFi. With saved credentials: try the saved network; if that fails,
+ * keep retrying in the background and open the setup AP only after
+ * CONFIG_WIFI_PROV_AP_AFTER_S without a connection. Without saved
+ * credentials: open the setup AP. Never blocks past the first attempt.
+ */
 void wifi_prov_start(void);
+
+/**
+ * Ask for the setup AP now (e.g. from a button). Non-blocking: the WiFi
+ * supervisor thread switches the radio. Ignored if the AP is already up.
+ */
 void wifi_prov_start_ap(void);
+
 enum wifi_prov_state wifi_prov_get_state(void);
 const char *wifi_prov_get_ip(void);
 const char *wifi_prov_get_ssid(void);
+
+/** SSID of the saved network ("" if none). */
+const char *wifi_prov_get_saved_ssid(void);
+
+/** SSID of the device's own setup AP ("" until it has been opened). */
+const char *wifi_prov_get_ap_ssid(void);
+
+/**
+ * True while the setup AP is up because the saved network could not be
+ * reached (as opposed to first-time setup or a manual request).
+ */
+bool wifi_prov_ap_is_recovery(void);
+
 void wifi_prov_clear_credentials(void);
 
 #endif /* WIFI_PROV_H_ */

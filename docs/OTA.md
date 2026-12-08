@@ -179,7 +179,6 @@ Done for the main board (2026-12-08, 0.1.0) and Kit2 on pcut
 migration missed its WiFi once and fell into the provisioning AP; the next
 boot connected normally.
 
-**Known issue (open, not OTA-specific):** `wifi_prov_start()` falls back to
-the provisioning AP whenever the first association at boot fails, even with
-stored credentials, and nothing retries the stored network from AP mode. A
-reset recovers.
+That was the old WiFi boot fallback: one failed association put the device
+in setup mode for good. Fixed in 0.3.1: the device keeps retrying and opens
+setup mode only after 15 minutes, then keeps checking. See `docs/WIFI.md`.

@@ -70,3 +70,18 @@ void wifi_prov_clear_credentials(void)
 {
 	LOG_INF("wifi_prov_clear_credentials: no-op on native_sim");
 }
+
+const char *wifi_prov_get_saved_ssid(void)
+{
+	return SIM_SSID;
+}
+
+const char *wifi_prov_get_ap_ssid(void)
+{
+	return "";
+}
+
+bool wifi_prov_ap_is_recovery(void)
+{
+	return false;
+}

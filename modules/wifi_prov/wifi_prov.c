@@ -222,7 +222,8 @@ static void set_state(enum wifi_prov_state s, const char *info)
 
 #define NET_EVENT_WIFI_MASK                                                    \
 	(NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT |    \
-	 NET_EVENT_WIFI_AP_ENABLE_RESULT | NET_EVENT_WIFI_AP_STA_CONNECTED)
+	 NET_EVENT_WIFI_AP_ENABLE_RESULT | NET_EVENT_WIFI_AP_STA_CONNECTED |   \
+	 NET_EVENT_WIFI_AP_STA_DISCONNECTED)
 
 static struct net_mgmt_event_callback wifi_cb;
 static struct net_mgmt_event_callback ipv4_cb;
@@ -256,14 +257,21 @@ static void set_default_iface(struct net_if *iface, const char *reason)
  * NET_REQUEST_WIFI_CONNECT. The LLSS thread then blocked forever on
  * SYS_FLAG_WIFI_READY while the UI promised "reconectando...".
  *
- * Deliberately retries forever and never falls back to AP mode: a device that
- * opens a provisioning AP because the WiFi blipped is worse than one that keeps
- * trying. AP fallback stays where it belongs — first boot with no/bad creds.
+ * The WiFi supervisor thread (end of this file) owns every radio transition
+ * after the first boot attempt:
+ * - saved network unreachable: retry it, 2 s doubling to 60 s between
+ *   attempts. A router reboot, or a power cut that brings the device up before
+ *   the router, must not end in setup mode, so the setup AP only opens after
+ *   CONFIG_WIFI_PROV_AP_AFTER_S without a connection;
+ * - setup AP up: every CONFIG_WIFI_PROV_AP_RETRY_S, if nobody is on the AP,
+ *   close it and try the saved network once (the radio can't run AP + STA
+ *   together), reopening the AP if that fails. A unit stranded in setup mode
+ *   comes back on its own when its network returns.
  *
- * Runs on its own thread rather than the system workqueue because sta_connect()
- * blocks for up to ~60 s (association + DHCP/SLAAC waits), and it reuses
- * sta_connect() wholesale so the state transitions, default-iface selection and
- * IP waits stay in exactly one place.
+ * A thread, not the system workqueue, because sta_connect() blocks for up to
+ * ~60 s (association + DHCP/SLAAC waits). It reuses sta_connect() wholesale so
+ * the state transitions, default-iface selection and IP waits stay in exactly
+ * one place.
  * ========================================================================= */
 
 #define RECONNECT_BASE_S 2U
@@ -278,6 +286,17 @@ static bool sta_creds_valid;
 
 static atomic_t sta_link_up = ATOMIC_INIT(0);
 static K_SEM_DEFINE(sem_reconnect, 0, 1);
+
+/* Set for the whole setup-AP session, including its saved-network checks:
+ * STA-side events then leave the state alone and don't kick a reconnect,
+ * because the supervisor is driving the radio. */
+static atomic_t ap_mode = ATOMIC_INIT(0);
+/* The AP is up because the saved network failed (vs first setup / manual). */
+static atomic_t ap_recovery = ATOMIC_INIT(0);
+/* Manual or first-setup request for the AP, consumed by the supervisor. */
+static atomic_t ap_requested = ATOMIC_INIT(0);
+/* Phones/laptops currently on the setup AP: don't pull it from under them. */
+static atomic_t ap_clients = ATOMIC_INIT(0);
 
 /* sta_connect() drives shared state (ssid_cur, ip_str, the association/IP
  * semaphores), so the boot path and the reconnect thread must not run it
@@ -308,12 +327,14 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 	case NET_EVENT_WIFI_DISCONNECT_RESULT:
 		LOG_WRN("WiFi STA disconnected");
 		atomic_set(&sta_link_up, 0);
+		/* During the setup-AP session the supervisor owns the radio
+		 * (it disconnects the STA itself, and its saved-network checks
+		 * can fail): leave the state and the reconnect alone. */
+		if (atomic_get(&ap_mode)) {
+			break;
+		}
 		set_state(WIFI_PROV_DISCONNECTED, ssid_cur);
-		/* Kick the reconnect thread. Only meaningful once we've had a
-		 * successful STA connect (creds cached) and while we're not
-		 * serving the provisioning AP — reconnecting under the portal
-		 * would fight the user configuring it. */
-		if (sta_creds_valid && prov_state != WIFI_PROV_AP_ACTIVE) {
+		if (sta_creds_valid) {
 			k_sem_give(&sem_reconnect);
 		}
 		break;
@@ -322,7 +343,14 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 		set_state(WIFI_PROV_AP_ACTIVE, ssid_cur);
 		break;
 	case NET_EVENT_WIFI_AP_STA_CONNECTED:
-		LOG_INF("Client connected to AP");
+		atomic_inc(&ap_clients);
+		LOG_INF("Client connected to AP (%d)", (int)atomic_get(&ap_clients));
+		break;
+	case NET_EVENT_WIFI_AP_STA_DISCONNECTED:
+		if (atomic_get(&ap_clients) > 0) {
+			atomic_dec(&ap_clients);
+		}
+		LOG_INF("Client left AP (%d)", (int)atomic_get(&ap_clients));
 		break;
 	default:
 		break;
@@ -346,7 +374,7 @@ static void sta_publish_connected(void)
 {
 	char combined[NET_IPV4_ADDR_LEN + 3 + NET_IPV6_ADDR_LEN];
 
-	if (!atomic_get(&sta_link_up) || prov_state == WIFI_PROV_AP_ACTIVE) {
+	if (!atomic_get(&sta_link_up) || atomic_get(&ap_mode)) {
 		return;
 	}
 	if (!ip_str[0] && !ip6_str[0]) {
@@ -545,67 +573,12 @@ static int sta_connect(const char *ssid, const char *pass)
 	return 0;
 }
 
-/* Retry until the link is back. Never gives up, never falls back to AP.
- * Backoff caps at RECONNECT_MAX_S so a long outage (router down overnight)
- * costs one association attempt a minute instead of a busy loop. */
-static void wifi_reconnect_thread(void *a, void *b, void *c)
-{
-	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
-
-	while (true) {
-		k_sem_take(&sem_reconnect, K_FOREVER);
-
-		uint32_t backoff_s = RECONNECT_BASE_S;
-
-		/* Loop until we are FULLY connected (association + a usable IP,
-		 * i.e. prov_state == CONNECTED), not merely associated. A bare
-		 * association (sta_link_up) is a false finish line: the STA can
-		 * associate but then get a slow/failed DHCP, so sta_connect()
-		 * times out and returns an error — yet sta_link_up is already 1.
-		 * Keying the loop off sta_link_up would exit here and park the
-		 * thread forever with SYS_FLAG_WIFI_READY never set and the UI
-		 * stuck on "Conectando", even though the IP may arrive moments
-		 * later. Retry until sta_connect() actually publishes CONNECTED. */
-		while (prov_state != WIFI_PROV_CONNECTED) {
-			LOG_WRN("WiFi not fully up — retrying %s in %u s",
-				sta_ssid, backoff_s);
-			k_msleep(backoff_s * 1000U);
-
-			/* Fully recovered on its own while we slept (e.g. a
-			 * concurrent sta_connect published CONNECTED) — stand down. */
-			if (prov_state == WIFI_PROV_CONNECTED) {
-				break;
-			}
-
-			/* If the boot path fell back to the provisioning AP while
-			 * we were waiting, stand down — the user is configuring. */
-			if (prov_state == WIFI_PROV_AP_ACTIVE) {
-				LOG_INF("AP mode active — reconnect standing down");
-				break;
-			}
-
-			k_mutex_lock(&sta_connect_mutex, K_FOREVER);
-			int rc = sta_connect(sta_ssid, sta_pass);
-			k_mutex_unlock(&sta_connect_mutex);
-
-			if (rc == 0) {
-				LOG_INF("WiFi reconnected to %s", sta_ssid);
-				break;
-			}
-
-			backoff_s = MIN(backoff_s * 2U, RECONNECT_MAX_S);
-		}
-	}
-}
-
-K_THREAD_DEFINE(wifi_reconnect_tid, 3072, wifi_reconnect_thread,
-		NULL, NULL, NULL, 11, 0, 0);
 
 /* =========================================================================
  * AP mode + DHCP server
  * ========================================================================= */
 
-#define AP_IP_STR   "192.168.4.1"
+#define AP_IP_STR   WIFI_PROV_AP_IP
 #define AP_MASK_STR "255.255.255.0"
 #define AP_POOL_STR "192.168.4.11"
 
@@ -716,7 +689,7 @@ static const char OK_RESPONSE[] =
 
 static const char REDIRECT_RESPONSE[] =
 	"HTTP/1.1 302 Found\r\n"
-	"Location: http://192.168.4.1/\r\n"
+	"Location: http://" WIFI_PROV_AP_IP "/\r\n"
 	"Connection: close\r\n"
 	"\r\n";
 
@@ -809,21 +782,33 @@ static void captive_portal_thread(void *p1, void *p2, void *p3)
 	LOG_INF("Captive portal listening on :80");
 
 	while (portal_running) {
-		struct zsock_timeval tv = {.tv_sec = 1, .tv_usec = 0};
-		zsock_setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+		/* Wait for a connection at most 1 s, so portal_stop() is seen
+		 * promptly. SO_RCVTIMEO does not bound zsock_accept() here: the
+		 * thread blocked in accept() for good and portal_stop() never
+		 * returned. Closing srv from the other thread would unblock it,
+		 * but cross-thread close races in the socket layer. */
+		struct zsock_pollfd pfd = {.fd = srv, .events = ZSOCK_POLLIN};
+		int pr = zsock_poll(&pfd, 1, 1000);
+
+		if (pr <= 0) {
+			if (pr < 0) {
+				LOG_ERR("portal poll() err: %d", errno);
+				k_msleep(1000);
+			}
+			continue;
+		}
 
 		struct sockaddr_in client_addr;
 		socklen_t client_len = sizeof(client_addr);
 		client = zsock_accept(srv, (struct sockaddr *)&client_addr,
 				      &client_len);
 		if (client < 0) {
-			if (errno != EAGAIN && errno != EWOULDBLOCK) {
-				LOG_ERR("accept() err: %d", errno);
-			}
+			LOG_ERR("accept() err: %d", errno);
 			continue;
 		}
 
-		tv.tv_sec = 3;
+		struct zsock_timeval tv = {.tv_sec = 3, .tv_usec = 0};
+
 		zsock_setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
 		ssize_t len = zsock_recv(client, http_buf, sizeof(http_buf) - 1, 0);
@@ -900,11 +885,180 @@ static void portal_start(void)
 	portal_thread_started = true;
 }
 
+/* Stop the portal (if running) and wait for its thread to exit, so a
+ * credential submitted at the last moment is seen in portal_got_creds. */
+static void portal_stop(void)
+{
+	portal_running = false;
+	/* Exits within ~1 s (poll timeout), or ~3 s if it is serving a
+	 * request. portal_start() joins it again before reusing the thread. */
+	if (portal_thread_started &&
+	    k_thread_join(&portal_thread_data, K_SECONDS(10)) != 0) {
+		LOG_ERR("captive portal thread did not stop");
+	}
+}
+
+/* =========================================================================
+ * WiFi supervisor (see "STA auto-reconnect" above)
+ * ========================================================================= */
+
+#define AP_AFTER_MS ((int64_t)CONFIG_WIFI_PROV_AP_AFTER_S * MSEC_PER_SEC)
+#define AP_RETRY_MS ((int64_t)CONFIG_WIFI_PROV_AP_RETRY_S * MSEC_PER_SEC)
+
+static char ap_ssid_buf[33];
+
+static void ap_ssid_init(void)
+{
+	struct net_if *iface = net_if_get_wifi_sap();
+
+	if (!iface) {
+		iface = net_if_get_default();
+	}
+
+	struct net_linkaddr *ll = net_if_get_link_addr(iface);
+
+	snprintf(ap_ssid_buf, sizeof(ap_ssid_buf), "LLSS-%02X%02X%02X",
+		 ll->addr[3], ll->addr[4], ll->addr[5]);
+}
+
+static int sta_connect_locked(const char *ssid, const char *pass)
+{
+	k_mutex_lock(&sta_connect_mutex, K_FOREVER);
+	int rc = sta_connect(ssid, pass);
+	k_mutex_unlock(&sta_connect_mutex);
+	return rc;
+}
+
+/* Run the setup AP until the device is connected again: through the portal
+ * (new credentials) or because a periodic check finds the saved network back.
+ * Loops instead of recursing: an earlier design re-entered the AP path
+ * recursively on each failure and leaked a stack frame per retry. */
+static void run_setup_ap(bool recovery)
+{
+	atomic_set(&ap_requested, 0);
+	atomic_set(&ap_recovery, recovery ? 1 : 0);
+	atomic_set(&ap_mode, 1);
+	ap_ssid_init();
+
+	/* No AP+STA concurrency on this build: drop the STA link first. */
+	if (atomic_get(&sta_link_up)) {
+		struct net_if *sta = net_if_get_wifi_sta();
+
+		(void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT,
+			       sta ? sta : net_if_get_default(), NULL, 0);
+		atomic_set(&sta_link_up, 0);
+	}
+
+	while (true) {
+		LOG_INF("Starting AP: %s%s", ap_ssid_buf,
+			atomic_get(&ap_recovery) ? " (saved network unreachable)" : "");
+
+		if (ap_enable(ap_ssid_buf) != 0) {
+			LOG_ERR("ap_enable failed — retrying in 3s");
+			k_msleep(3000);
+			continue;
+		}
+		atomic_set(&ap_clients, 0);
+		portal_start();
+
+		const int64_t check_at = k_uptime_get() + AP_RETRY_MS;
+
+		while (!portal_got_creds) {
+			/* Periodic check of the saved network: only when there is
+			 * one, and never while someone is on the setup page. */
+			if (sta_creds_valid && k_uptime_get() >= check_at &&
+			    atomic_get(&ap_clients) == 0) {
+				break;
+			}
+			k_msleep(200);
+		}
+
+		portal_stop();
+		ap_disable();
+
+		int rc;
+
+		if (portal_got_creds) {
+			LOG_INF("Setup AP: trying new network %s", portal_ssid);
+			rc = sta_connect_locked(portal_ssid, portal_pass);
+		} else {
+			LOG_INF("Setup AP: checking whether %s is back", sta_ssid);
+			rc = sta_connect_locked(sta_ssid, sta_pass);
+		}
+
+		if (rc == 0) {
+			LOG_INF("Connected; setup AP closed");
+			atomic_set(&ap_recovery, 0);
+			atomic_set(&ap_mode, 0);
+			return;
+		}
+
+		/* sta_connect() cached what it tried as the saved network. */
+		LOG_WRN("%s unreachable — reopening setup AP", sta_ssid);
+		atomic_set(&ap_recovery, 1);
+	}
+}
+
+/* Keep retrying the saved network; open the setup AP after AP_AFTER_MS. */
+static void sta_keep_trying(void)
+{
+	const int64_t down_since = k_uptime_get();
+	uint32_t backoff_s = RECONNECT_BASE_S;
+
+	/* Until FULLY connected (association + a usable IP, i.e. prov_state ==
+	 * CONNECTED), not merely associated: the STA can associate and then get
+	 * a slow/failed DHCP, so sta_connect() returns an error while
+	 * sta_link_up is already 1. */
+	while (prov_state != WIFI_PROV_CONNECTED) {
+		LOG_WRN("WiFi not fully up — retrying %s in %u s",
+			sta_ssid, backoff_s);
+		/* Interruptible sleep: a setup-AP request gives the semaphore. */
+		(void)k_sem_take(&sem_reconnect, K_SECONDS(backoff_s));
+
+		if (atomic_get(&ap_requested)) {
+			run_setup_ap(false);
+			return;
+		}
+		if (prov_state == WIFI_PROV_CONNECTED) {
+			return; /* recovered on its own (driver roam) */
+		}
+		if (k_uptime_get() - down_since >= AP_AFTER_MS) {
+			LOG_WRN("No WiFi for %d s — opening the setup AP",
+				CONFIG_WIFI_PROV_AP_AFTER_S);
+			run_setup_ap(true);
+			return;
+		}
+
+		if (sta_connect_locked(sta_ssid, sta_pass) == 0) {
+			LOG_INF("WiFi reconnected to %s", sta_ssid);
+			return;
+		}
+
+		backoff_s = MIN(backoff_s * 2U, RECONNECT_MAX_S);
+	}
+}
+
+static void wifi_supervisor_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
+
+	while (true) {
+		k_sem_take(&sem_reconnect, K_FOREVER);
+
+		if (atomic_get(&ap_requested)) {
+			run_setup_ap(false);
+		} else if (sta_creds_valid && prov_state != WIFI_PROV_CONNECTED) {
+			sta_keep_trying();
+		}
+	}
+}
+
+K_THREAD_DEFINE(wifi_supervisor_tid, 3072, wifi_supervisor_thread,
+		NULL, NULL, NULL, 11, 0, 0);
+
 /* =========================================================================
  * Public API
  * ========================================================================= */
-
-static char ap_ssid_buf[33];
 
 void wifi_prov_init(wifi_prov_cb_t cb)
 {
@@ -930,67 +1084,38 @@ void wifi_prov_start(void)
 {
 	char ssid[33], pass[65];
 
-	if (creds_load(ssid, sizeof(ssid), pass, sizeof(pass))) {
-		LOG_INF("Stored creds SSID=%s, trying STA...", ssid);
-
-		k_mutex_lock(&sta_connect_mutex, K_FOREVER);
-		int rc = sta_connect(ssid, pass);
-		k_mutex_unlock(&sta_connect_mutex);
-
-		if (rc == 0) {
-			return;
-		}
-		LOG_WRN("STA failed, falling back to AP");
-	} else {
+	if (!creds_load(ssid, sizeof(ssid), pass, sizeof(pass))) {
 		LOG_INF("No stored creds — entering AP config mode");
+		wifi_prov_start_ap();
+		return;
 	}
 
-	wifi_prov_start_ap();
+	LOG_INF("Stored creds SSID=%s, trying STA...", ssid);
+	if (sta_connect_locked(ssid, pass) == 0) {
+		return;
+	}
+
+	/* Not the setup AP yet: the router may simply be slower to boot than
+	 * we are. The supervisor keeps trying and opens the AP after
+	 * CONFIG_WIFI_PROV_AP_AFTER_S. */
+	LOG_WRN("STA failed at boot — retrying; setup AP after %d s without WiFi",
+		CONFIG_WIFI_PROV_AP_AFTER_S);
+	k_sem_give(&sem_reconnect);
 }
 
 void wifi_prov_start_ap(void)
 {
-	struct net_if *iface = net_if_get_wifi_sap();
-
-	if (!iface) {
-		iface = net_if_get_default();
+	if (atomic_get(&ap_mode)) {
+		return;
 	}
-
-	struct net_linkaddr *ll = net_if_get_link_addr(iface);
-
-	snprintf(ap_ssid_buf, sizeof(ap_ssid_buf), "LLSS-%02X%02X%02X",
-		 ll->addr[3], ll->addr[4], ll->addr[5]);
-
-	/* Loop instead of recursing.  Each previous design failure-retry path
-	 * called wifi_prov_start_ap() recursively, leaking a caller stack
-	 * frame per retry — eventually blows the calling thread's stack. */
-	while (true) {
-		LOG_INF("Starting AP: %s", ap_ssid_buf);
-
-		if (ap_enable(ap_ssid_buf) != 0) {
-			LOG_ERR("ap_enable failed — retrying in 3s");
-			k_msleep(3000);
-			continue;
-		}
-
-		portal_start();
-
-		while (!portal_got_creds) {
-			k_msleep(200);
-		}
-
-		ap_disable();
-
-		if (sta_connect(portal_ssid, portal_pass) == 0) {
-			return;
-		}
-
-		LOG_WRN("STA failed after provisioning — restart AP");
-		/* loop back to ap_enable */
-	}
+	atomic_set(&ap_requested, 1);
+	k_sem_give(&sem_reconnect);
 }
 
 enum wifi_prov_state wifi_prov_get_state(void) { return prov_state; }
 const char *wifi_prov_get_ip(void)             { return ip_str; }
 const char *wifi_prov_get_ssid(void)           { return ssid_cur; }
 void wifi_prov_clear_credentials(void)         { creds_erase(); }
+const char *wifi_prov_get_saved_ssid(void)     { return stored_ssid; }
+const char *wifi_prov_get_ap_ssid(void)        { return ap_ssid_buf; }
+bool wifi_prov_ap_is_recovery(void)            { return atomic_get(&ap_recovery) != 0; }

@@ -442,15 +442,34 @@ void llss_on_wifi(enum wifi_prov_state state, const char *info)
 		 * top of the loop until the link comes back. */
 		atomic_set(&session_reset_requested, 1);
 		break;
-	case WIFI_PROV_AP_ACTIVE:
-		snprintf(msg, sizeof(msg), "Modo AP, conecte-se a: %s", info);
+	case WIFI_PROV_AP_ACTIVE: {
+		/* Title is chicago_18 (has accents); the body is geneva_14,
+		 * which has no accented lowercase letters, so it stays ASCII. */
+		char title[80];
+		char body[192];
+		const char *ap = (info && info[0]) ? info : wifi_prov_get_ap_ssid();
+
+		snprintf(msg, sizeof(msg), "Modo AP, conecte-se a: %s", ap);
 		ui_log_push(msg);
-		ui_server_status_show(ICON_WIFI_HOTSPOT,
-			"Configurar Wi-Fi",
-			(info && info[0]) ? info : "Conecte-se ao ponto de acesso do dispositivo para continuar.");
+		if (wifi_prov_ap_is_recovery()) {
+			snprintf(title, sizeof(title), "Impossível conectar em %s",
+				 wifi_prov_get_saved_ssid());
+			snprintf(body, sizeof(body),
+				 "Acesse a rede Wi-Fi %s e abra http://" WIFI_PROV_AP_IP
+				 " para configurar uma nova wifi (ou reconfigure sua antiga).",
+				 ap);
+		} else {
+			snprintf(title, sizeof(title), "Configurar Wi-Fi");
+			snprintf(body, sizeof(body),
+				 "Acesse a rede Wi-Fi %s e abra http://" WIFI_PROV_AP_IP
+				 " para configurar a wifi do dispositivo.",
+				 ap);
+		}
+		ui_server_status_show(ICON_WIFI_HOTSPOT, title, body);
 		sys_flag_clear(SYS_FLAG_WIFI_READY | SYS_FLAG_SERVER_ONLINE);
 		sys_flag_set(SYS_FLAG_WIFI_PROVISIONING);
 		break;
+	}
 	default:
 		break;
 	}

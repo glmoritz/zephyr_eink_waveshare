@@ -12,3 +12,27 @@ config WIFI_PROV
 	select NVS
 	help
 	  Enables the WiFi provisioning module with captive portal.
+
+# Not under "if WIFI_PROV": the app adds this module through
+# ZEPHYR_EXTRA_MODULES and compiles it unconditionally, and WIFI_PROV itself
+# is never enabled.
+
+config WIFI_PROV_AP_AFTER_S
+	int "Seconds without WiFi before opening the setup AP"
+	default 900
+	help
+	  With saved credentials, the device keeps retrying the saved network
+	  (2 s doubling to 60 s between attempts) and only opens the setup
+	  access point after this long without a connection. A router that
+	  reboots, or a power cut that brings the device up before the router,
+	  must not end in setup mode. Units without saved credentials open
+	  the setup AP immediately.
+
+config WIFI_PROV_AP_RETRY_S
+	int "Seconds between saved-network checks while the setup AP is up"
+	default 900
+	help
+	  While the setup AP is up and nobody is connected to it, the device
+	  closes it this often to try the saved network once, and reopens it
+	  if that fails. The radio cannot run the AP and the station at the
+	  same time, so the AP is down for the length of one attempt.
