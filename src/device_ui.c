@@ -80,6 +80,11 @@ static int32_t  alarm_min;
 static bool alarm_enabled;
 static bool clock_24h = true;
 static int32_t  tz_offset;        /* display time = UTC + tz_offset hours */
+
+int32_t device_ui_tz_offset_hours(void)
+{
+	return tz_offset;
+}
 static bool alarm_fired;      /* latched within the trigger minute */
 static bool settings_ready;
 static K_MUTEX_DEFINE(ui_state_mutex);

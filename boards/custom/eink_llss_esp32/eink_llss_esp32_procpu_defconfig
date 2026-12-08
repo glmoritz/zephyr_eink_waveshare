@@ -6,3 +6,6 @@ CONFIG_GPIO=y
 CONFIG_I2C=y
 CONFIG_SPI=y
 CONFIG_CLOCK_CONTROL=y
+# The module is N16R8 (esptool flash-id: 16MB). The SoC default is 2MB, which
+# lands in the image header MCUboot boots with; slot1 starts past 2MB.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y

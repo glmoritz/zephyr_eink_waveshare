@@ -1,0 +1,90 @@
+/*
+ * Flash layout of the E-Ink LLSS board: 16 MB (N16R8, confirmed with
+ * `esptool flash-id`), MCUboot in swap-using-move mode.
+ *
+ * ========================================================================
+ *  FROZEN FROM THE FIRST FIELD UNIT ON.
+ *
+ *  An OTA update replaces the application only.  MCUboot and THIS TABLE are
+ *  whatever was flashed over USB at the factory, forever.  A new firmware
+ *  that disagrees with the table in the bootloader cannot boot, and a new
+ *  firmware that moves storage_partition no longer finds its own device
+ *  credentials, WiFi credentials or TLS session cache.
+ *
+ *  So, once units are in the field:
+ *    - never move or resize boot / sys / slot0 / slot1 / storage;
+ *    - new partitions go into the RESERVED holes below, nowhere else.
+ *
+ *  This is a copy, not an #include of the vendor partitions_0x0_amp_16M
+ *  dtsi on purpose: a Zephyr upgrade that edits the vendor file must not be
+ *  able to move our data.
+ * ========================================================================
+ *
+ *  0x000000  boot_partition          64 KB  MCUboot (never updated OTA)
+ *  0x010000  sys_partition           64 KB  ESP system (virtual eFuse)
+ *  0x020000  slot0_partition       6144 KB  running application
+ *  0x620000  slot1_partition       6144 KB  OTA download target
+ *  0xC20000  slot0_appcpu_partition  64 KB  unused; esp32s3-mp.c needs the label
+ *  0xC30000  -- RESERVED --        2880 KB
+ *  0xF00000  storage_partition      256 KB  NVS: settings, credentials, TLS cache
+ *  0xF40000  -- RESERVED --         704 KB
+ *  0xFF0000  coredump_partition      64 KB  crash dumps
+ *
+ * Swap-using-move needs no scratch partition; slot0 and slot1 must keep the
+ * same size and the same 4 KB sector layout.  Largest image = slot size minus
+ * one sector minus the MCUboot trailer (~6.0 MB); the image is ~1.5 MB today.
+ */
+
+&flash0 {
+	partitions {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x0 DT_SIZE_K(64)>;
+		};
+
+		sys_partition: partition@10000 {
+			compatible = "zephyr,mapped-partition";
+			label = "sys";
+			reg = <0x10000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@20000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x20000 DT_SIZE_M(6)>;
+		};
+
+		slot1_partition: partition@620000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-1";
+			reg = <0x620000 DT_SIZE_M(6)>;
+		};
+
+		/* Never written: the APP CPU is not started from flash on this
+		 * board.  Present only because soc/espressif/esp32s3/esp32s3-mp.c
+		 * is always compiled and takes PARTITION_OFFSET() of this label.
+		 */
+		slot0_appcpu_partition: partition@c20000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0-appcpu";
+			reg = <0xc20000 DT_SIZE_K(64)>;
+		};
+
+		storage_partition: partition@f00000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0xf00000 DT_SIZE_K(256)>;
+		};
+
+		coredump_partition: partition@ff0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "coredump";
+			reg = <0xff0000 DT_SIZE_K(64)>;
+		};
+	};
+};

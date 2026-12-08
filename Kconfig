@@ -9,13 +9,96 @@ config LLSS_SERVER_URL
 	help
 	  Base URL of the Low Level Screen Service API, without trailing slash.
 
-config LLSS_FIRMWARE_VERSION
-	string "Firmware version reported to LLSS server"
-	default "0.1.0"
-
 config LLSS_AP_SSID_PREFIX
 	string "WiFi AP SSID prefix for provisioning mode"
 	default "LLSS-"
+
+# The firmware version is not a Kconfig option: it is the project's VERSION
+# file (APP_VERSION_STRING), the same source imgtool writes into the MCUboot
+# image header. OTA compares the two, so they must not be able to diverge.
+
+menuconfig LLSS_OTA
+	bool "Firmware update over LLSS (OTA)"
+	default y
+	depends on BOOTLOADER_MCUBOOT && MCUBOOT_IMG_MANAGER
+	depends on IMG_ERASE_PROGRESSIVELY && IMG_ENABLE_IMAGE_CHECK
+	depends on REBOOT && SETTINGS
+	help
+	  Ask LLSS for a newer signed image, download it into slot1 a slice at
+	  a time between polls, request a TEST boot and reboot when the user
+	  is idle. The new image confirms itself once it has stayed up for
+	  LLSS_OTA_CONFIRM_DELAY_S and completed a firmware check with LLSS;
+	  a reset before that makes MCUboot roll back.
+
+if LLSS_OTA
+
+config LLSS_OTA_CHECK_INTERVAL_S
+	int "Seconds between firmware checks"
+	default 21600
+	range 60 604800
+	help
+	  The first check runs right after the first successful poll after
+	  boot; then every this many seconds.
+
+config LLSS_OTA_RETRY_S
+	int "Seconds before retrying a failed check or download"
+	default 300
+	range 10 86400
+
+config LLSS_OTA_CHUNK_SIZE
+	int "Download slice size in bytes"
+	default 16384
+	range 1024 65536
+	help
+	  One HTTP request per slice. A dropped connection costs one slice.
+
+config LLSS_OTA_STEP_BUDGET_MS
+	int "Download time per LLSS loop iteration (ms)"
+	default 2000
+	range 200 30000
+	help
+	  The download runs in the LLSS thread between polls, so buttons and
+	  frames keep working; this bounds how long one iteration downloads.
+
+config LLSS_OTA_WINDOW_START_HOUR
+	int "Local hour the nightly update window opens"
+	default 1
+	range 0 23
+	help
+	  The reboot into a downloaded update only happens inside
+	  [START, END) local time (UTC + the clock screen's offset).
+	  Checks and downloads run at any hour; a verified update waits in
+	  slot1 for the window. Without a valid clock (no NTP yet) it does
+	  not reboot.
+
+config LLSS_OTA_WINDOW_END_HOUR
+	int "Local hour the nightly update window closes"
+	default 5
+	range 1 24
+
+config LLSS_OTA_IDLE_BEFORE_REBOOT_S
+	int "Seconds without a button press before rebooting into an update"
+	default 120
+	range 0 86400
+
+config LLSS_OTA_CONFIRM_DELAY_S
+	int "Uptime (s) a new image needs before it confirms itself"
+	default 120
+	range 0 3600
+	help
+	  Plus one successful firmware check with LLSS. A crash inside this
+	  window, or any reset before confirmation, rolls the image back.
+
+config LLSS_OTA_MAX_ATTEMPTS
+	int "Test boots allowed per version"
+	default 2
+	range 1 10
+	help
+	  Device-side cap, independent of the server: after this many test
+	  boots of the same version (e.g. reverted after a power cut, then
+	  reverted again) the device stops taking that version.
+
+endif # LLSS_OTA
 
 config LLSS_POLL_INTERVAL_MS
 	int "Default poll interval in milliseconds"

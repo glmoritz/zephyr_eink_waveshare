@@ -28,6 +28,7 @@
 #include "display_thread.h"
 #include "input_events.h"
 #include "llss_client.h"
+#include "llss_ota.h"
 #include "llss_storage.h"
 #include "llss_strip_cache.h"
 #include "llss_thread.h"
@@ -822,6 +823,8 @@ static enum app_state do_authenticate(void)
  */
 static enum app_state do_send_input(const struct button_event *bev)
 {
+	llss_ota_note_user_activity();
+
 	int32_t rc = session_ensure();
 
 	if (rc < 0) {
@@ -1134,6 +1137,7 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 	llss_storage_load(device_id, device_secret, refresh_token, access_token);
 	device_ui_settings_ready();
 	LOG_INF("Stored device_id: %s", device_id[0] ? device_id : "(none)");
+	llss_ota_init();
 
 	/* Hardware ID derived from the link-layer MAC.  The MAC is assigned by
 	 * the WiFi stack at boot before any association, so we don't need to
@@ -1216,6 +1220,15 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 				break; /* input sent us to another state */
 			}
 			app_state = do_poll();
+			/* Idle between polls: firmware check / a bounded slice of
+			 * an update download / reboot into a downloaded update.
+			 * Skipped unless the poll just succeeded, so it never adds
+			 * traffic to a failing link. */
+			if (app_state == STATE_POLLING && net_fail_streak == 0 &&
+			    llss_ota_service(access_token, device_id) == -EACCES) {
+				app_state = STATE_REFRESHING;
+				break;
+			}
 			/* Poll found nothing to fetch -> idle on the button queue for
 			 * one interval so a press is serviced instantly instead of
 			 * after a blind sleep. */
@@ -1228,6 +1241,11 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 			app_state = do_fetch_frame();
 			break;
 		case STATE_SLEEPING:              /* -> POLLING | FETCHING_FRAME | REFRESHING */
+			if (net_fail_streak == 0 &&
+			    llss_ota_service(access_token, device_id) == -EACCES) {
+				app_state = STATE_REFRESHING;
+				break;
+			}
 			LOG_INF("Sleeping for %d ms", poll_interval_ms);
 			ui_log_push("Dormindo...");
 			app_state = wait_button_or_poll(poll_interval_ms);

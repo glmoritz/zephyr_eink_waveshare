@@ -33,6 +33,12 @@ void device_ui_init(lv_obj_t *main_scr);
 void device_ui_log_push(const char *msg);
 
 /**
+ * Local time offset from UTC in whole hours, as set on the clock screen
+ * (persisted as settings "alarm/tz"). Local time = UTC + this * 3600.
+ */
+int32_t device_ui_tz_offset_hours(void);
+
+/**
  * Called from enqueue_event() before a button goes to the LLSS server.
  * Returns true if the event was consumed (must not be forwarded).
  */

@@ -1,4 +1,5 @@
 #include "llss_client.h"
+#include <app_version.h>
 #include "llss_storage.h"
 #include "certs/ca_cert.h"
 
@@ -985,7 +986,7 @@ int llss_register(const char *hardware_id,
 		 "\"bit_depth\":%d,\"partial_refresh\":false,"
 		 "\"top_strip_height\":%d,\"bottom_strip_height\":%d}}",
 		 hardware_id,
-		 CONFIG_LLSS_FIRMWARE_VERSION,
+		 APP_VERSION_STRING,
 		 CONFIG_LLSS_DISPLAY_BIT_DEPTH,
 		 CONFIG_LLSS_TOP_STRIP_HEIGHT,
 		 CONFIG_LLSS_BOTTOM_STRIP_HEIGHT);
@@ -1041,7 +1042,7 @@ int llss_authenticate(const char *hardware_id, const char *device_secret,
 		 "\"bit_depth\":%d,\"partial_refresh\":false,"
 		 "\"top_strip_height\":%d,\"bottom_strip_height\":%d}}",
 		 hardware_id, device_secret,
-		 CONFIG_LLSS_FIRMWARE_VERSION,
+		 APP_VERSION_STRING,
 		 CONFIG_LLSS_DISPLAY_BIT_DEPTH,
 		 CONFIG_LLSS_TOP_STRIP_HEIGHT,
 		 CONFIG_LLSS_BOTTOM_STRIP_HEIGHT);
@@ -1454,5 +1455,132 @@ int llss_send_input(const char *access_token, const char *device_id,
 	resp_out->poll_after_ms = CLAMP(resp.poll_after_ms,
 					CONFIG_LLSS_MIN_POLL_MS,
 					CONFIG_LLSS_MAX_POLL_MS);
+	return 0;
+}
+
+/* ----- Firmware update (OTA) --------------------------------------------- */
+
+struct fw_offer_resp {
+	bool    update;
+	char    version[LLSS_FW_VERSION_MAX];
+	int32_t size;
+	char    sha256[LLSS_FW_SHA256_HEX];
+};
+
+static const struct json_obj_descr fw_offer_resp_descr[] = {
+	JSON_OBJ_DESCR_PRIM(struct fw_offer_resp, update,  JSON_TOK_TRUE),
+	JSON_OBJ_DESCR_PRIM(struct fw_offer_resp, version, JSON_TOK_STRING_BUF),
+	JSON_OBJ_DESCR_PRIM(struct fw_offer_resp, size,    JSON_TOK_NUMBER),
+	JSON_OBJ_DESCR_PRIM(struct fw_offer_resp, sha256,  JSON_TOK_STRING_BUF),
+};
+
+int llss_check_firmware(const char *access_token, const char *device_id,
+			const char *current, const char *reverted,
+			struct llss_fw_offer *offer_out)
+{
+	char path[LLSS_MAX_URL_LEN];
+	char auth_hdr[LLSS_TOKEN_MAX + 32];
+	int32_t n;
+
+	if (reverted && reverted[0]) {
+		n = snprintf(path, sizeof(path),
+			     "/devices/%s/firmware?current=%s&reverted=%s",
+			     device_id, current, reverted);
+	} else {
+		n = snprintf(path, sizeof(path),
+			     "/devices/%s/firmware?current=%s",
+			     device_id, current);
+	}
+	if (n < 0 || (size_t)n >= sizeof(path)) {
+		return -EINVAL;
+	}
+
+	make_bearer_header(access_token, auth_hdr, sizeof(auth_hdr));
+
+	int32_t http_status = do_request(HTTP_GET, path, auth_hdr, NULL, NULL,
+					 json_recv_buf, sizeof(json_recv_buf),
+					 NULL);
+
+	if (http_status < 0) {
+		return http_status;
+	}
+	if (http_status == 401 || http_status == 403) {
+		return -EACCES;
+	}
+	if (http_status != 200) {
+		LOG_ERR("firmware check HTTP %d", http_status);
+		return http_status;
+	}
+
+	struct fw_offer_resp resp = {0};
+	int32_t rc = json_obj_parse((char *)json_recv_buf,
+				    strnlen((char *)json_recv_buf,
+					    sizeof(json_recv_buf)),
+				    fw_offer_resp_descr,
+				    ARRAY_SIZE(fw_offer_resp_descr), &resp);
+
+	if (rc < 0) {
+		LOG_ERR("firmware check JSON parse: %d", rc);
+		return rc;
+	}
+
+	memset(offer_out, 0, sizeof(*offer_out));
+	offer_out->update = resp.update && resp.version[0] && resp.size > 0 &&
+			    strlen(resp.sha256) == LLSS_FW_SHA256_HEX - 1;
+	if (offer_out->update) {
+		strncpy(offer_out->version, resp.version,
+			sizeof(offer_out->version) - 1);
+		offer_out->size = (uint32_t)resp.size;
+		strncpy(offer_out->sha256, resp.sha256,
+			sizeof(offer_out->sha256) - 1);
+	} else if (resp.update) {
+		LOG_WRN("firmware offer incomplete — ignored");
+	}
+
+	return 0;
+}
+
+int llss_fetch_firmware_chunk(const char *access_token, const char *device_id,
+			      const char *version, uint32_t offset,
+			      uint32_t length, uint8_t *dst, size_t dst_size,
+			      size_t *len_out)
+{
+	char path[LLSS_MAX_URL_LEN];
+	char auth_hdr[LLSS_TOKEN_MAX + 32];
+	int32_t n = snprintf(path, sizeof(path),
+			     "/devices/%s/firmware/%s/data?offset=%" PRIu32
+			     "&length=%" PRIu32,
+			     device_id, version, offset, length);
+
+	if (n < 0 || (size_t)n >= sizeof(path)) {
+		return -EINVAL;
+	}
+	if (dst_size < (size_t)length + 1U) {
+		return -ENOSPC;
+	}
+
+	make_bearer_header(access_token, auth_hdr, sizeof(auth_hdr));
+
+	size_t body_len = 0;
+	int32_t http_status = do_request(HTTP_GET, path, auth_hdr, NULL, NULL,
+					 dst, dst_size, &body_len);
+
+	if (http_status < 0) {
+		return http_status;
+	}
+	if (http_status == 401 || http_status == 403) {
+		return -EACCES;
+	}
+	if (http_status != 200) {
+		LOG_ERR("firmware chunk @%" PRIu32 " HTTP %d", offset, http_status);
+		return http_status;
+	}
+	if (body_len == 0 || body_len > length) {
+		LOG_ERR("firmware chunk @%" PRIu32 ": %zu bytes for %" PRIu32,
+			offset, body_len, length);
+		return -EBADMSG;
+	}
+
+	*len_out = body_len;
 	return 0;
 }

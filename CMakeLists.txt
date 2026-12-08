@@ -38,6 +38,9 @@ target_sources(app PRIVATE
     src/ntp_sync.c
 )
 
+# Firmware update over LLSS: MCUboot (sysbuild) builds only.
+target_sources_ifdef(CONFIG_LLSS_OTA app PRIVATE src/llss_ota.c)
+
 # Custom SSD16xx driver is hardware-only — SDL display takes its place on sim.
 if(NOT BOARD MATCHES "native_sim")
     target_sources(app PRIVATE src/display_ssd16xx_800x480.c)

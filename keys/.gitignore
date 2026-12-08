@@ -1,0 +1,6 @@
+# MCUboot signing keys never go into git. Back them up out of band:
+# lose the key and no field unit can be updated again; leak it and anyone
+# can sign firmware the bootloader will run.
+*
+!.gitignore
+!README.md

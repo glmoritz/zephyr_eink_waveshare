@@ -257,6 +257,47 @@ int llss_send_input(const char *access_token, const char *device_id,
 		    const char *button_name, const char *event_type,
 		    struct llss_input_response *resp_out);
 
+/* =========================================================================
+ * Firmware update (OTA)
+ * ========================================================================= */
+
+#define LLSS_FW_VERSION_MAX 24  /* "MMM.mmm.rrrrr" + NUL, with room */
+#define LLSS_FW_SHA256_HEX  65  /* 64 hex digits + NUL */
+
+struct llss_fw_offer {
+	bool     update;
+	char     version[LLSS_FW_VERSION_MAX];
+	uint32_t size;
+	char     sha256[LLSS_FW_SHA256_HEX];
+};
+
+/**
+ * @brief Report the running firmware and ask whether an update is offered.
+ *
+ * GET /devices/{id}/firmware?current=X[&reverted=Y]
+ *
+ * @param reverted  Version MCUboot just reverted out of, or NULL/"".
+ * @return 0 on success (offer_out filled), -EACCES on 401/403, negative errno
+ *         on transport error, positive HTTP status on other HTTP errors.
+ */
+int llss_check_firmware(const char *access_token, const char *device_id,
+			const char *current, const char *reverted,
+			struct llss_fw_offer *offer_out);
+
+/**
+ * @brief Download bytes [offset, offset+length) of a release image.
+ *
+ * @param dst       Destination; must hold length + 1 bytes (the HTTP layer
+ *                  NUL-terminates the body).
+ * @param len_out   Bytes received (may be less than length at the end).
+ * @return 0 on success, -EACCES on 401/403, negative errno on transport
+ *         error, positive HTTP status otherwise (404 = release withdrawn).
+ */
+int llss_fetch_firmware_chunk(const char *access_token, const char *device_id,
+			      const char *version, uint32_t offset,
+			      uint32_t length, uint8_t *dst, size_t dst_size,
+			      size_t *len_out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -12,6 +12,7 @@
 
 #include <stdint.h>
 
+#include <app_version.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
@@ -29,10 +30,10 @@ int main(void)
 
 	k_msleep(1500); /* USB JTAG enumeration */
 
-	LOG_INF("=== LLSS e-Ink Client v%s ===", CONFIG_LLSS_FIRMWARE_VERSION);
+	LOG_INF("=== LLSS e-Ink Client v%s ===", APP_VERSION_STRING);
 
 	ui_init();
-	ui_log_push("=== LLSS e-Ink Client v" CONFIG_LLSS_FIRMWARE_VERSION " ===");
+	ui_log_push("=== LLSS e-Ink Client v" APP_VERSION_STRING " ===");
 	rc = settings_subsys_init();
 	if (rc) {
 		LOG_ERR("settings_subsys_init failed: %d", rc);

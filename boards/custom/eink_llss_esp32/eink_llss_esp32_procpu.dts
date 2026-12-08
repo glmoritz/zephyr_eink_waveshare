@@ -2,7 +2,8 @@
 
 #include <espressif/esp32s3/esp32s3_wroom_n16r8.dtsi>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
-#include <espressif/partitions_0x0_amp.dtsi>
+/* Frozen 16 MB MCUboot layout: read the header before touching it. */
+#include "eink_llss_esp32-partitions.dtsi"
 #include "eink_llss_esp32-pinctrl.dtsi"
 
 / {

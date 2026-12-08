@@ -1,6 +1,7 @@
 build/
 **/build/
 **/build-sim/
+**/build-ota/
 compile_commands.json
 zephyr.bin
 zephyr.elf
