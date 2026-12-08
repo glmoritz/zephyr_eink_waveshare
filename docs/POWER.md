@@ -1,0 +1,252 @@
+# Battery operation: design and plan
+
+Status (2026-12-08): **phases 1–3 implemented and verified on the main
+board** with faked battery readings: power monitor and flags, the warnings
+and the "charge me" screen, and awake-on-battery modes. First goal: about
+32 h on battery without deep sleep. Phases 4–5 are the plan, and phases 1–3
+are built so phase 4 slots in (see "Modes" below).
+
+Battery: **1S Li-ion/LiPo, 800 mAh.** Target: **3 days** on battery
+(a default, to be tuned once the board is measured).
+
+The end state (phase 4): on battery and left alone, the device wakes every
+N minutes, updates the screen, and goes back to deep sleep. A button press
+wakes it and keeps it awake and interactive until it is idle again.
+
+## Hardware (Waveshare ESP32-S3-ePaper-3.97)
+
+| Part | What it gives us | Zephyr |
+|---|---|---|
+| AXP2101 PMIC @ I2C 0x34 | Li-ion charger; fuel gauge (voltage, state of charge, battery present); VBUS present | `charger_axp2101` (`CHARGER_PROP_ONLINE`, `_STATUS`), `fuel_gauge_axp2101` (`FUEL_GAUGE_VOLTAGE`, `_RELATIVE_STATE_OF_CHARGE`, `_PRESENT_STATE`). Already enabled in the board DT. |
+| PCF85063 RTC + coin cell | Wall-clock time through deep sleep (crystal, unlike the ESP32's RC slow clock) | `ntp_sync.c` already restores time from it at boot and writes NTP time back |
+| Direct buttons ENTER/ESC/HL_LEFT/HL_RIGHT | GPIO 5/6/7/8, all RTC GPIOs | Can wake from deep sleep (ext1) |
+| MCP23017 (8 BTN_*) | INT on GPIO 4, an RTC GPIO | Can wake from deep sleep if interrupt-on-change is armed before sleeping |
+| PCF85063 INT1 | GPIO 45, **not** an RTC GPIO | Cannot wake from deep sleep. Not needed: the ESP32 timer handles timed wakes. |
+| AXP2101 IRQ | Not in the board DT (wiring unknown) | Without it, plugging in the charger is noticed at the next timed wake |
+
+The DT sets the charge current to **400 mA** (0.5C for the 800 mAh cell;
+it was 200 mA) and the charge voltage to 4.2 V. A full charge takes about
+2.5 h.
+
+**Check on the first plug-in:** the Zephyr AXP2101 drivers don't configure
+the TS (thermistor) pin. If the cell has no NTC and the PMIC's TS
+measurement is on, the AXP2101 can refuse to charge. Read
+`CHARGER_PROP_STATUS` (the `power` shell command) with the battery
+connected and USB plugged in: it must say *charging*.
+
+## Flags (system_flags.h)
+
+The power monitor is the only producer. Every bit describes what is true
+*now*. Consumers wait on the bits they need, exactly as with the WiFi and
+time flags; nothing that exists changes.
+
+| Bit | Name | True while |
+|---|---|---|
+| 5 | `SYS_FLAG_EXT_POWER` | External power (USB VBUS) is present. Also set when the PMIC can't be read: a board without a working gauge is assumed to be on USB. |
+| 6 | `SYS_FLAG_BATTERY_LOW` | On battery and the charge is at or below the low threshold (with hysteresis) |
+| 7 | `SYS_FLAG_BATTERY_CRITICAL` | On battery and at or below the critical threshold (charge or voltage). Implies LOW. |
+| 8 | `SYS_FLAG_CHARGING` | The charger is charging the battery |
+
+LOW and CRITICAL are never set on external power: plugging in clears the
+warnings at once, even though the cell is still low. The snapshot
+(`power_monitor_get()`) carries the numbers: percent, mV, battery present.
+
+## Phases
+
+### 1. Power monitor (done)
+
+- `src/power_policy.c`: pure function, ztest suite in
+  `tests/power_policy/` (11 cases, including a full discharge and a
+  one-sample voltage sag). It takes a sample (VBUS, charging, battery
+  present, mV, %) and the previous state, and returns the next state.
+  LOW and CRITICAL need `CONFIG_POWER_CONFIRM_SAMPLES` (2) consecutive
+  samples to rise and clear only above threshold + hysteresis.
+- `src/power_monitor.c`: thread released by a `k_timer` every
+  `CONFIG_POWER_MON_PERIOD_S` (30 s). It reads the AXP2101, runs the policy,
+  and publishes flags (on change only) plus a snapshot
+  (`power_monitor_get()`). It logs edges, and on battery one line per
+  percent: a discharge curve in the log.
+- `llss_ota_power_ok()` is real: an OTA download starts, and an install
+  reboots, only with `SYS_FLAG_EXT_POWER`. A download already running when
+  the cable is pulled continues.
+- Thresholds in Kconfig (menu "Power (battery)"): LOW 20 % or 3550 mV,
+  CRITICAL 5 % or 3400 mV, hysteresis 3 % / 50 mV.
+- Shell:
+  - `power`: source, USB, charging, battery %, mV, flags;
+  - `power fake <usb 0|1> <pct> <mv>`: replace the PMIC reading, to drive
+    the warnings without draining a cell (also works on native_sim);
+  - `power fake off`.
+
+Verified on the main board (USB, no battery):
+- reads "AXP2101, usb: yes, battery absent", `EXT_POWER=1`, and OTA started
+  its download on USB as before;
+- `power fake` went through on battery → LOW (after 2 samples) → CRITICAL
+  (LOW kept) → USB (both cleared at once, charging reported) → off;
+- thread stack peak 688 B (stack 1280 B).
+
+**To check with the real battery on the pcut kit:** `power` with USB
+plugged must show `battery: present` and `charging: yes` (if not, see the
+TS-pin note above). Unplugged: `usb: no`, a believable % and mV. Then leave
+it on battery and read the discharge curve from the log.
+
+### Modes (`src/power_plan.c`, pure, tested)
+
+| Mode | When | Polls | WiFi power save | Phase 4 |
+|---|---|---|---|---|
+| mains | USB present | server cadence | ESP-IDF default (min modem) | unchanged |
+| battery-active | a button in the last `CONFIG_POWER_ACTIVE_WINDOW_S` (2 min); boot counts | server cadence | default | unchanged |
+| battery-idle | no button for 2 min | every `CONFIG_POWER_IDLE_POLL_S` (5 min) | max modem | **this wait becomes deep sleep** |
+| battery-critical | CRITICAL flag | none | max modem | deep sleep with a long timer |
+
+LLSS asks `power_poll_interval_ms()` right before each wait
+(`idle_wait()` in `llss_thread.c`), so a press takes effect at once. Before
+a stretched wait it closes the server session: the next poll reconnects
+with TLS session resume instead of failing on a connection the server
+dropped. That is also what a deep-sleep wake will do. The power monitor
+thread does the rest (lock, notice, WiFi power save) after each sample.
+
+### 2. Warnings and the charge-me screen (done)
+
+- **Low**: a toast, "Bateria fraca (NN%). Conecte o carregador.", when LOW
+  rises and every `CONFIG_POWER_LOW_NOTICE_REPEAT_MIN` (30) while low. The
+  toast only shows on the main screen (not over the screensaver or menu).
+  Phase 4: on every wake.
+- **Critical**: `ui_power_lock()` in `display_thread.c`. A full-screen
+  status, "Bateria esgotada" / "Conecte o carregador para continuar.",
+  drawn with a full refresh. Nothing covers it: status requests and server
+  frames land underneath (and come back on unlock), device screens and the
+  screensaver give way, toasts and press feedback are suppressed, and
+  buttons are swallowed before they reach the device menu or LLSS. LLSS
+  stops polling (`critical_hold()`). Phase 4: then deep sleep with a long
+  timer; the e-paper keeps the message unpowered.
+- Plugging in: CRITICAL clears, the lock is released (full refresh), LLSS
+  resumes and the frame returns.
+- Known gap: if CRITICAL rises during a 5-minute idle wait, LLSS notices
+  when the wait ends. The screen and buttons are locked at once.
+- To do: battery % and charge status on the device network screen.
+- To do: an empty-battery icon. The 120 px status font
+  (`material_design_120.c`) has only `ICON_BATTERY_3`, so the lock uses
+  `ICON_WARNING`. Regenerating it needs `lv_font_conv` (node), which isn't
+  installed. Add 57760 (`ICON_BATTERY_0`) to its `--range`.
+
+### 3. Awake on battery: active vs. idle (done)
+
+See "Modes" above. Notes:
+- Zephyr's `NET_REQUEST_WIFI_PS` can't be used: "disabled" means
+  `WIFI_PS_NONE`, worse than ESP-IDF's default (min modem, verified with
+  `power` on the board). The monitor calls `esp_wifi_set_ps()` directly,
+  only on battery, and restores the previous mode on USB or activity.
+- The awake budget is probably dominated by the CPU idling at 240 MHz
+  rather than by the radio. Measure it with the pcut kit's discharge log
+  (one line per percent) before tuning anything else.
+
+Verified on the main board (`power fake`, see phase 1): active → idle at
+2 min (polls every 300 s, max modem) → a button → active (default power
+save restored at once) → low toast → critical lock (full refresh), button
+10 swallowed, LLSS paused → USB: unlock, LLSS resumes, frame back.
+
+### 4. Deep-sleep cycle (the end state)
+
+```
+idle on battery ──> [deep sleep: N min timer | any button | (VBUS if IRQ wired)]
+   wake = reboot (MCUboot → app)
+   time from PCF85063 (TIME_VALID at once, no NTP unless last sync > 6 h)
+   WiFi fast connect (stored BSSID + channel) → TLS session resume → stored token
+   poll; fetch + draw the frame if it changed; redraw the clock / stale marker
+   button wake → stay awake, interactive, until idle again
+   otherwise → arm wake sources → deep sleep
+```
+
+Work items, roughly in risk order:
+
+1. **Display across a reboot without a flash.** At boot the SSD1677 driver
+   initialises the panel. A wake must not clear the screen, and a partial
+   refresh needs the previous image in the controller's RAM. Either keep
+   the controller in deep-sleep mode 1 (RAM retained) and skip the clear,
+   or redraw from a stored copy. This is the biggest item.
+2. **RTC-RAM resume state**: last frame id, strip ids, saver state,
+   attempt counters. `llss_storage.c` already reserves a resume slot.
+3. **Wake sources**:
+   - ext1 on GPIO 4–8 (all buttons, with the MCP23017 interrupt armed);
+   - timer N min.
+4. **Fast WiFi**: store BSSID and channel, skip the scan. The TLS session
+   cache already survives deep sleep (TLS 1.2 tickets).
+5. **Boot time**: check whether MCUboot re-validates the slot-0 signature
+   on every boot. That would cost about 1 s per wake.
+6. **Quiescent current**: measure the board in deep sleep (AXP2101 + LDOs +
+   PSRAM + MCP23017 + sensors). It sets the battery life more than anything
+   in firmware.
+7. **Staleness on screen** (below).
+8. **OTA**: on external power only, as now. A device that only ever runs on
+   battery is never updated. Since 0.3.2, slot1 is marked for the test boot
+   only at the install reboot (docs/OTA.md), so no other reboot, such as a
+   deep-sleep wake, can start an install.
+
+**Budget for 3 days on 800 mAh:** 800 / 72 h ≈ **11 mA average**, about
+265 mAh/day. Rough costs (to be measured):
+
+| Item | Assumed | mAh/day |
+|---|---|---|
+| Board in deep sleep | 0.5–2 mA (unknown) | 12–48 |
+| Clock wakes (option D), 1/min, ~1 s at 40 mA | | ~15 |
+| Network wakes, ~4 s at 100 mA ≈ 0.11 mAh each | every 5 min | ~32 |
+| Active use, awake at ~80 mA | 30 min/day | ~40 |
+
+So 3 days leaves room for a network wake every few minutes. Staying awake
+instead (WiFi modem power save, ~25 mA) would last about 32 h: deep sleep
+is needed, but N can be short.
+
+**N adapts to the target.** The gauge gives the drain rate. Once an hour on
+battery, project the remaining life from the last hours' drain. If it falls
+short of `target − time already on battery`, lengthen N; if it is well
+ahead, shorten it. Proposed limits: N between 2 and 30 min, starting at 5.
+Heavy use then costs update frequency, not lifetime. Network wakes ride on
+every k-th clock wake (N = k minutes).
+
+### 5. Reporting
+
+Send `battery_pct`, `battery_mv` and `ext_power` with each poll. LLSS
+ignores unknown query parameters, so firmware can send them before the
+server stores them. LLSS stores the last values on the device (admin view:
+which units are dying) and passes them to HLSS, so the app can draw a
+battery indicator in its own chrome. That is server/HLSS work, so it stays
+on that side of the boundary.
+
+## The stale clock (decided: D + A)
+
+Between wakes the screen is frozen. The time itself stays correct (PCF85063).
+What goes stale is the picture: the clock face, and any server frame
+(opponent's move, sensor values).
+
+Options for showing it (decision needed):
+
+- **A.** A small stamp on every frame drawn in the sleep cycle:
+  "Atualizado 14:32". The device draws it in a corner band, the way it
+  draws press feedback. It's honest and works for any screen.
+- **B.** The clock face shows the time it was drawn plus the next update:
+  "14:30 · próxima 14:40".
+- **C.** Quantise: in the sleep cycle the clock face shows only what is
+  true for the whole period: "14:30–14:40", or the hour when N ≥ 60.
+
+- **D.** Keep the clock live with radio-off wakes: wake every minute, read
+  the PCF85063, partially refresh the digits, and sleep again, with no WiFi.
+  Rough cost: about 1 s at ~40 mA per wake, ~15 mAh/day. The network wake
+  stays at N min. The clock is then never stale; only server frames are.
+  It depends on the same item as the rest of phase 4: drawing across a
+  reboot without a flash.
+
+**Decision: D + A.** The clock is kept live by radio-off wakes every
+minute. Server frames shown during the sleep cycle carry an
+"Atualizado HH:MM" stamp. The device draws both, because only the device
+knows when it will next wake.
+
+## Open decisions
+
+Decided: battery 1S 800 mAh (charge current 400 mA); target 3 days;
+stale clock D + A; thresholds as proposed (Kconfig defaults above).
+
+Still open:
+1. The active window after a button press. Proposed: 2 min.
+2. N limits for the adaptive period. Proposed: 2–30 min, start at 5.
+3. On critical: deep sleep until USB appears, checked every 30 min?
+   Proposed: yes.

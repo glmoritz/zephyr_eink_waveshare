@@ -1444,6 +1444,7 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 		bool entering_saver = false;
 
 		if (scr == SCR_MAIN && ui_has_server_frame() &&
+		    !ui_power_locked() && /* the "charge me" screen stays */
 		    (now_s() - (int64_t)atomic_get(&saver_last_activity_s)) >=
 			    SAVER_IDLE_TIMEOUT_S) {
 			ui_auto_full_refresh(false);  /* saver owns the flash cadence */

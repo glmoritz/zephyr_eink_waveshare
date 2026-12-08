@@ -114,6 +114,12 @@ struct pending_ui_updates {
 	bool notice_pending;
 	bool notice_visible;
 	char notice_text[UI_NOTICE_TEXT_MAX];
+	/* Power lock ("charge me" screen): ui_power_lock() / ui_power_unlock(). */
+	bool lock_pending;
+	bool lock_on;
+	char lock_icon[UI_STATUS_ICON_MAX];
+	char lock_title[UI_STATUS_TITLE_MAX];
+	char lock_body[UI_STATUS_BODY_MAX];
 	/* Drop the press-feedback overlay. Needed because the overlay is otherwise
 	 * only cleared by an arriving server frame, so an input answered with
 	 * NO_CHANGE (the hold-hint/notice case) or an outright failure would leave
@@ -148,6 +154,29 @@ static atomic_t server_frame_visible = ATOMIC_INIT(0);
  * captured button strips are stale, so press-feedback must not flash one. Read
  * lock-free by press_feedback_show(). */
 static atomic_t status_overlay_visible = ATOMIC_INIT(0);
+
+/* Power lock ("charge me" screen, docs/POWER.md). Requested state: set at
+ * once by ui_power_lock()/ui_power_unlock(), read lock-free by the input path
+ * (ui_power_locked()) and the screensaver. */
+static atomic_t power_lock_requested = ATOMIC_INIT(0);
+
+/* Display thread only (under lvgl_mutex). While the lock is applied, status
+ * requests and server frames still update what is *under* it, but the lock
+ * screen stays on top; unlocking restores that. */
+static bool lock_applied;    /* the lock screen is on the main screen */
+static bool ui_flush_full;   /* the next UI-only flush is a full refresh */
+static struct {
+	bool visible;                    /* a status screen is wanted under the lock */
+	char icon[UI_STATUS_ICON_MAX];   /* its icon glyph (UTF-8) */
+	char title[UI_STATUS_TITLE_MAX]; /* its title */
+	char body[UI_STATUS_BODY_MAX];   /* its body */
+} under_status = {
+	/* the boot splash, as main_status_build_locked() draws it */
+	.visible = true,
+	.icon = ICON_TERMINAL,
+	.title = "Iniciando dispositivo",
+	.body = "Aguarde enquanto o dispositivo prepara a primeira tela.",
+};
 
 static bool display_worker_ready;
 
@@ -314,6 +343,49 @@ static void notice_hide_work_fn(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(notice_hide_work, notice_hide_work_fn);
 
+/* Bounded copy, always terminated; NULL copies as "". */
+static void copy_str(char *dst, size_t size, const char *src)
+{
+	const char *from = (src != NULL) ? src : "";
+	size_t n = strnlen(from, size - 1U);
+
+	memcpy(dst, from, n);
+	dst[n] = '\0';
+}
+
+/* Show or remove the "charge me" lock. Showing it leaves any device-local
+ * screen (menu, screensaver) for the main screen, drops the toast and the
+ * press feedback, and asks for a full refresh: the image must stay clean for
+ * hours, possibly with no power at all. Returns true if the panel changed. */
+static bool apply_power_lock_locked(const struct pending_ui_updates *req)
+{
+	if (req->lock_on) {
+		lock_applied = true;
+		if (device_ui_is_active()) {
+			device_ui_show_main();
+			ui_auto_full_refresh(true); /* in case the saver owned it */
+			lv_screen_load(lvgl_main_scr);
+		}
+		notice_hide_locked();
+		press_feedback_hide_locked();
+		main_status_set_locked(req->lock_icon, req->lock_title,
+				       req->lock_body);
+	} else if (lock_applied) {
+		lock_applied = false;
+		if (under_status.visible || !ui_has_server_frame()) {
+			main_status_set_locked(under_status.icon,
+					       under_status.title,
+					       under_status.body);
+		} else {
+			main_status_hide_locked();
+		}
+	} else {
+		return false;
+	}
+	ui_flush_full = true;
+	return true;
+}
+
 static bool apply_pending_ui_locked(void)
 {
 	struct pending_ui_updates local = {0};
@@ -326,14 +398,25 @@ static bool apply_pending_ui_locked(void)
 	k_mutex_unlock(&ui_req_mutex);
 
 	if (local.status_pending) {
+		under_status.visible = local.status_visible;
 		if (local.status_visible) {
-			main_status_set_locked(local.status_icon,
-					       local.status_title,
-					       local.status_body);
-		} else {
-			main_status_hide_locked();
+			copy_str(under_status.icon, sizeof(under_status.icon),
+				 local.status_icon);
+			copy_str(under_status.title, sizeof(under_status.title),
+				 local.status_title);
+			copy_str(under_status.body, sizeof(under_status.body),
+				 local.status_body);
 		}
-		need_flush = need_flush || on_main;
+		if (!lock_applied) {
+			if (local.status_visible) {
+				main_status_set_locked(local.status_icon,
+						       local.status_title,
+						       local.status_body);
+			} else {
+				main_status_hide_locked();
+			}
+			need_flush = need_flush || on_main;
+		}
 	}
 
 	if (local.press_clear_pending) {
@@ -355,7 +438,7 @@ static bool apply_pending_ui_locked(void)
 
 	if (local.notice_pending) {
 		if (local.notice_visible) {
-			if (notice_box && on_main) {
+			if (notice_box && on_main && !lock_applied) {
 				lv_label_set_text(notice_lbl, local.notice_text);
 				lv_obj_clear_flag(notice_box, LV_OBJ_FLAG_HIDDEN);
 				lv_obj_move_foreground(notice_box);
@@ -365,6 +448,10 @@ static bool apply_pending_ui_locked(void)
 			notice_hide_locked();
 			need_flush = need_flush || on_main;
 		}
+	}
+
+	if (local.lock_pending) {
+		need_flush = apply_power_lock_locked(&local) || need_flush;
 	}
 
 	return need_flush;
@@ -613,6 +700,17 @@ static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 
 	lv_image_set_src(frame_img, &frame_dsc);
 	atomic_set(&server_frame_visible, 1);
+
+	if (lock_applied) {
+		/* The lock screen stays on top. The frame waits underneath and
+		 * supersedes whatever status was under the lock. No flush, no
+		 * screensaver bookkeeping: nobody can see it. */
+		under_status.visible = false;
+		lv_obj_add_flag(frame_img, LV_OBJ_FLAG_HIDDEN);
+		press_feedback_capture_locked(slot + LLSS_I1_PALETTE_BYTES);
+		return;
+	}
+
 	main_status_hide_locked();
 
 	/* Capture the band areas of this frame so a subsequent press can invert
@@ -722,9 +820,14 @@ static void display_thread_fn(void *arg1, void *arg2, void *arg3)
 				fb_back.len, fb_back.full_refresh ? "full" : "partial");
 			display_frame_locked(fb_back.buf, fb_back.len,
 					     fb_back.full_refresh);
-		} else if (need_ui_flush) {
-			ui_lvgl_flush(false, UI_CTX_UI);
 		}
+		/* A frame flushes the panel itself, except under the power lock
+		 * (display_frame_locked() returns without a flush then). */
+		if (need_ui_flush && (!have || lock_applied)) {
+			ui_lvgl_flush(false, ui_flush_full ? UI_CTX_SWITCH
+							   : UI_CTX_UI);
+		}
+		ui_flush_full = false;
 		k_mutex_unlock(&lvgl_mutex);
 
 		if (!have && fb_btn != UI_BTN_NONE) {
@@ -904,6 +1007,35 @@ void ui_server_status_hide(void)
 	pending_ui.status_visible = false;
 	k_mutex_unlock(&ui_req_mutex);
 	k_sem_give(&frame_work_sem);
+}
+
+static void power_lock_request(bool on, const char *icon, const char *title,
+			       const char *body)
+{
+	atomic_set(&power_lock_requested, on ? 1 : 0);
+	k_mutex_lock(&ui_req_mutex, K_FOREVER);
+	pending_ui.lock_pending = true;
+	pending_ui.lock_on = on;
+	copy_str(pending_ui.lock_icon, sizeof(pending_ui.lock_icon), icon);
+	copy_str(pending_ui.lock_title, sizeof(pending_ui.lock_title), title);
+	copy_str(pending_ui.lock_body, sizeof(pending_ui.lock_body), body);
+	k_mutex_unlock(&ui_req_mutex);
+	k_sem_give(&frame_work_sem);
+}
+
+void ui_power_lock(const char *icon, const char *title, const char *body)
+{
+	power_lock_request(true, icon, title, body);
+}
+
+void ui_power_unlock(void)
+{
+	power_lock_request(false, NULL, NULL, NULL);
+}
+
+bool ui_power_locked(void)
+{
+	return atomic_get(&power_lock_requested) != 0;
 }
 
 bool ui_has_server_frame(void)

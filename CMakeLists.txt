@@ -36,6 +36,9 @@ target_sources(app PRIVATE
     src/net_watchdog.c
     src/sys_watchdog.c
     src/ntp_sync.c
+    src/power_policy.c
+    src/power_plan.c
+    src/power_monitor.c
 )
 
 # Firmware update over LLSS: MCUboot (sysbuild) builds only.

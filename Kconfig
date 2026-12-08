@@ -380,4 +380,80 @@ config LLSS_HW_WATCHDOG_HW_TIMEOUT_MS
 
 endmenu
 
+menu "Power (battery)"
+
+# See docs/POWER.md. The power monitor (src/power_monitor.c) samples the
+# AXP2101 and sets SYS_FLAG_EXT_POWER / _BATTERY_LOW / _BATTERY_CRITICAL /
+# _CHARGING. Defaults are for a 1S Li-ion/LiPo cell.
+
+config POWER_MON_PERIOD_S
+	int "Seconds between PMIC samples"
+	default 30
+	range 5 3600
+
+config POWER_LOW_PCT
+	int "Battery LOW at or below this charge (%)"
+	default 20
+	range 0 100
+
+config POWER_LOW_MV
+	int "Battery LOW at or below this voltage (mV)"
+	default 3550
+	help
+	  Backstop for a gauge that reads high (the AXP2101 gauge learns the
+	  cell over a few cycles). A resting 1S cell is at about 3.55 V near
+	  5-10 %.
+
+config POWER_CRITICAL_PCT
+	int "Battery CRITICAL at or below this charge (%)"
+	default 5
+	range 0 100
+
+config POWER_CRITICAL_MV
+	int "Battery CRITICAL at or below this voltage (mV)"
+	default 3400
+
+config POWER_HYST_PCT
+	int "A level clears only this many % above its threshold"
+	default 3
+	range 0 20
+
+config POWER_HYST_MV
+	int "... or this many mV above it"
+	default 50
+	range 0 300
+
+config POWER_ACTIVE_WINDOW_S
+	int "On battery, a button keeps the device active this long (s)"
+	default 120
+	help
+	  While active, LLSS polls at the server's cadence. After this long
+	  with no button the device is idle: polls are stretched to
+	  POWER_IDLE_POLL_S (phase 4: deep sleep).
+
+config POWER_IDLE_POLL_S
+	int "On battery and idle, poll the server this often (s)"
+	default 300
+	range 30 3600
+
+config POWER_LOW_NOTICE_REPEAT_MIN
+	int "Repeat the low-battery notice this often (min)"
+	default 30
+	range 1 1440
+
+config POWER_WIFI_PS
+	bool "Maximum WiFi modem power save on battery while idle"
+	default y
+	help
+	  ESP32 only. Otherwise ESP-IDF's default (minimum modem sleep).
+
+config POWER_CONFIRM_SAMPLES
+	int "Consecutive samples needed to raise LOW / CRITICAL"
+	default 2
+	range 1 10
+	help
+	  A WiFi transmit burst can sag the cell voltage for one sample.
+
+endmenu
+
 source "Kconfig.zephyr"

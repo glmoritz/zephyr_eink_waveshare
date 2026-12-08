@@ -42,6 +42,28 @@
  * can distinguish "online" / "Wi-Fi lost" / "server unreachable". */
 #define SYS_FLAG_SERVER_ONLINE      BIT(4)
 
+/* Power flags — the power monitor (power_monitor.c) is the only producer. See
+ * docs/POWER.md. They change only on a transition, so a steady battery level
+ * never raises system_flags_changed. */
+
+/* External power (USB VBUS) is present. Also set when the PMIC can't be read
+ * (native_sim, a board without a working gauge): such a board behaves as it
+ * did before battery support, i.e. as if on USB. Unset briefly at boot until
+ * the first sample (milliseconds after the monitor thread starts). */
+#define SYS_FLAG_EXT_POWER          BIT(5)
+
+/* On battery and the charge is low (CONFIG_POWER_LOW_PCT / _MV, debounced,
+ * with hysteresis). Never set on external power. Set together with
+ * BATTERY_CRITICAL. */
+#define SYS_FLAG_BATTERY_LOW        BIT(6)
+
+/* On battery and the charge is critical (CONFIG_POWER_CRITICAL_PCT / _MV):
+ * the device must stop and ask to be charged. Never set on external power. */
+#define SYS_FLAG_BATTERY_CRITICAL   BIT(7)
+
+/* The charger is charging the cell (only ever on external power). */
+#define SYS_FLAG_CHARGING           BIT(8)
+
 extern struct k_event system_flags;
 
 /*

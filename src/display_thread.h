@@ -161,6 +161,21 @@ void ui_server_status_hide(void);
 void ui_notice_show(const char *text);
 
 /**
+ * Power lock: a full-screen status ("charge me") that nothing else can cover
+ * until ui_power_unlock(). While locked, status requests and server frames
+ * still land underneath (and come back on unlock), device-local screens and
+ * the screensaver are left / suppressed, and toasts and press feedback are
+ * not shown. The lock is drawn with a full refresh so the image stays clean
+ * on an unpowered panel. Queued to the display thread like the other UI
+ * requests; ui_power_locked() reflects the request at once.
+ *
+ * Owned by the power monitor (power_monitor.c), see docs/POWER.md.
+ */
+void ui_power_lock(const char *icon, const char *title, const char *body);
+void ui_power_unlock(void);
+bool ui_power_locked(void);
+
+/**
  * Return true once at least one server frame has been rendered.
  */
 bool ui_has_server_frame(void);

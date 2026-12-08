@@ -38,9 +38,9 @@ void llss_ota_note_user_activity(void);
 
 /**
  * Whether the device may start an update download or reboot into one.
- * The default (weak) definition returns true: no battery management yet, so
- * the board is assumed to be on external power. A power-management module
- * provides a real definition ("on external power, battery not low").
+ * Defined in power_monitor.c: true while SYS_FLAG_EXT_POWER is set (USB
+ * present, or no readable PMIC). The weak default in llss_ota.c (always
+ * true) only applies to a build without the power monitor.
  */
 bool llss_ota_power_ok(void);
 

@@ -1,0 +1,7 @@
+tests:
+  hello_eink.power_policy:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: power
+    timeout: 60

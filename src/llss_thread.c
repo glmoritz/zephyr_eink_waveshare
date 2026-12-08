@@ -36,6 +36,7 @@
 #include "section_attrs.h"
 #include "material_icons.h"
 #include "net_watchdog.h"
+#include "power_monitor.h"
 #include "sys_watchdog.h"
 #include "system_flags.h"
 #include "wifi_prov.h"
@@ -187,6 +188,15 @@ static void enqueue_event(int32_t code, enum ui_evt evt)
 	enum ui_btn btn = ui_btn_from_keycode(code);
 
 	if (btn == UI_BTN_NONE) {
+		return;
+	}
+
+	/* Any button is activity: on battery it keeps the device in the
+	 * ACTIVE power mode (server poll cadence) for the active window. */
+	power_note_activity();
+
+	/* "Charge me" screen up (battery critical): buttons do nothing. */
+	if (ui_power_locked()) {
 		return;
 	}
 
@@ -932,6 +942,50 @@ static enum app_state wait_button_or_poll(int32_t timeout_ms)
 	return STATE_POLLING;
 }
 
+/*
+ * Wait for a button or the next poll. On battery and idle the power plan
+ * stretches the wait (power_plan.c). A wait longer than the server's cadence
+ * outlives the server's keep-alive, so the session is closed first and the
+ * next poll reconnects (TLS session resume) instead of failing on a dead
+ * socket. Phase 4 (docs/POWER.md) turns this wait into deep sleep.
+ */
+static enum app_state idle_wait(void)
+{
+	int32_t wait_ms = power_poll_interval_ms(poll_interval_ms);
+
+	if (wait_ms > poll_interval_ms) {
+		LOG_INF("On battery, idle: next poll in %d s",
+			wait_ms / (int32_t)MSEC_PER_SEC);
+		if (session_open) {
+			llss_session_close();
+			session_open = false;
+		}
+	}
+	return wait_button_or_poll(wait_ms);
+}
+
+/*
+ * Battery critical: the power monitor has put up the "charge me" lock. Stop
+ * talking to the server until external power returns; buttons pressed
+ * meanwhile were dropped at enqueue (the lock swallows them).
+ */
+static void critical_hold(void)
+{
+	LOG_WRN("Battery critical: LLSS paused until external power");
+	ui_log_push("Bateria esgotada: pausado");
+	if (session_open) {
+		llss_session_close();
+		session_open = false;
+	}
+	while ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u) {
+		sys_wdt_idle(llss_wdt);
+		k_sleep(K_SECONDS(5));
+		sys_wdt_alive(llss_wdt);
+	}
+	k_msgq_purge(&btn_queue);
+	LOG_INF("Battery no longer critical: LLSS resumes");
+}
+
 static enum app_state do_poll(void)
 {
 	int32_t rc = session_ensure();
@@ -1190,6 +1244,11 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 		 * for as long as needed. */
 		uint32_t needed = SYS_FLAG_WIFI_READY | SYS_FLAG_TIME_VALID;
 
+		if ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u) {
+			critical_hold();
+			continue;
+		}
+
 		sys_wdt_idle(llss_wdt);
 		uint32_t got = sys_flag_wait_all(needed, K_SECONDS(30));
 
@@ -1252,7 +1311,7 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 			 * one interval so a press is serviced instantly instead of
 			 * after a blind sleep. */
 			if (app_state == STATE_POLLING) {
-				app_state = wait_button_or_poll(poll_interval_ms);
+				app_state = idle_wait();
 			}
 			break;
 		}
@@ -1267,7 +1326,7 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 			}
 			LOG_INF("Sleeping for %d ms", poll_interval_ms);
 			ui_log_push("Dormindo...");
-			app_state = wait_button_or_poll(poll_interval_ms);
+			app_state = idle_wait();
 			break;
 		case STATE_ERROR:                 /* terminal */
 			k_msleep(60000);

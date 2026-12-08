@@ -122,7 +122,8 @@
 
 		charger: charger {
 			compatible = "x-powers,axp2101-charger";
-			constant-charge-current-max-microamp = <200000>;
+			/* 0.5C for the 1S 800 mAh cell (docs/POWER.md) */
+			constant-charge-current-max-microamp = <400000>;
 			constant-charge-voltage-max-microvolt = <4200000>;
 			status = "okay";
 		};
