@@ -95,9 +95,11 @@ Devices that reverted out of a version show it in `ota_reverted_version`
 
 ## The signing key
 
-`keys/mcuboot-ecdsa-p256.pem` is not in git; see `keys/README.md`. **Back it
-up.** Without it, no shipped unit can be updated again. Anyone who has it can
-sign firmware the units will boot.
+`keys/mcuboot-ecdsa-p256.pem` is not in git. The backup is Guilherme's personal
+KeePass, entry **"Key firmware LLSS"**. On a new machine, restore it from
+there and never generate a new one (see `keys/README.md`). Without this key,
+no shipped unit can be updated again. Anyone who has it can sign firmware the
+units will boot.
 
 ## Bench / debugging changes
 
@@ -144,6 +146,40 @@ Bench board `dev_7380c1e5ca58`, images built with `ota-test.conf`:
   0.2.1, the firmware reported `reverted=0.2.2`, and LLSS blocked it;
 - credentials, WiFi and settings survived every swap.
 
-Not yet exercised: the real 01:00–05:00 window and 120 s timings (field
-`Kconfig` defaults), and the 2-attempt cap. Kit2 (pcut) is still on the
-pre-MCUboot layout.
+Not yet exercised: the real 01:00–05:00 window and the 2-attempt cap.
+
+## Migrating a unit from the pre-MCUboot layout (USB, one time)
+
+Units flashed before OTA boot the app straight from 0x0 and keep their
+settings (device credentials, WiFi) in a 192 KiB NVS partition at
+**0x3B0000**. The MCUboot layout keeps settings at **0xF00000**. NVS is
+position-independent, so copying the old partition across keeps the unit's
+identity: no re-registration, no re-authorization in LLSS, and no WiFi
+re-provisioning.
+
+```bash
+E="esptool --port /dev/ttyACM0 --chip esp32s3 --baud 921600"
+$E flash-id                                   # must say 16MB
+$E read-flash 0 0x400000 backup_4MB.bin       # keep it; holds WiFi password + device secret
+dd if=backup_4MB.bin of=old_storage.bin bs=4096 skip=$((0x3b0000/4096)) count=48
+grep -c dev_ old_storage.bin                  # the device_id must be in there
+$E erase-flash
+$E write-flash -u --flash-size detect 0x0 mcuboot.bin \
+    0x20000 zephyr.signed.bin 0xF00000 old_storage.bin
+```
+
+`mcuboot.bin` is `build/mcuboot/zephyr/zephyr.bin`, and `zephyr.signed.bin`
+is `build/hello_eink/zephyr/zephyr.signed.bin`. On the boot log, check for
+`I: Image version: v…`, then
+`LLSS storage loaded from NVS. device_id=dev_…`, then `Token refreshed`.
+Store the backup with mode 600.
+
+Done for the main board (2026-12-08, 0.1.0) and Kit2 on pcut
+(`dev_b3fa62b2e213`, 2026-12-08, 0.3.0). Kit2's first boot after the
+migration missed its WiFi once and fell into the provisioning AP; the next
+boot connected normally.
+
+**Known issue (open, not OTA-specific):** `wifi_prov_start()` falls back to
+the provisioning AP whenever the first association at boot fails, even with
+stored credentials, and nothing retries the stored network from AP mode. A
+reset recovers.
