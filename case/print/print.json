@@ -42,7 +42,10 @@
     "front_caps_x8": {
       "body": "FrontButtonCaps",
       "rotate_xyz_deg": [0, 0, 0],
-      "note": "flange down"
+      "note": "flange down; ironed top",
+      "bambu": {
+        "ironing_type": "top"
+      }
     }
   },
 
@@ -50,6 +53,10 @@
     "full": {
       "note": "every part of one case",
       "parts": ["shell", "support", "back_lid", "top_button_bar", "top_caps_x7", "front_caps_x8"]
+    },
+    "reprint-1": {
+      "note": "parts changed after the first print test (2026-12-04): side-screw seats, cap springs, joystick notch",
+      "parts": ["shell", "top_button_bar", "top_caps_x7", "front_caps_x8"]
     }
   }
 }
