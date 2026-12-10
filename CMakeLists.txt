@@ -50,6 +50,9 @@ if(NOT BOARD MATCHES "native_sim")
     target_sources_ifdef(CONFIG_LLSS_EPD_TEST_SHELL app PRIVATE src/epd_test_shell.c)
 endif()
 
+# Deep sleep (phase 4, docs/POWER.md): ESP32-S3 only, see Kconfig.
+target_sources_ifdef(CONFIG_POWER_DEEP_SLEEP app PRIVATE src/deep_sleep.c)
+
 # Temporary deterministic frame pattern self-test.
 target_sources_ifdef(CONFIG_LLSS_PATTERN_TEST app PRIVATE src/pattern_check.c)
 

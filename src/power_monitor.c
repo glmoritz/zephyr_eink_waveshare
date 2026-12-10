@@ -29,6 +29,9 @@
 #include "display_thread.h"
 #include "material_icons.h"
 #include "system_flags.h"
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+#include "deep_sleep.h"
+#endif
 
 #if defined(CONFIG_LLSS_OTA)
 #include "llss_ota.h"
@@ -497,10 +500,29 @@ static int cmd_power_fake(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+static int cmd_power_sleep(const struct shell *sh, size_t argc, char **argv)
+{
+	int32_t secs = 0;
+
+	ARG_UNUSED(argc);
+	if (parse_int(argv[1], 1, 86400, &secs) != 0) {
+		shell_error(sh, "usage: power sleep <seconds 1-86400>");
+		return -EINVAL;
+	}
+	shell_print(sh, "deep sleep for %d s (a wake is a reset)", secs);
+	return deep_sleep_enter((uint32_t)secs);
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_power,
 	SHELL_CMD_ARG(fake, NULL,
 		      "Inject a reading: fake <usb 0|1> <pct> <mv> | fake off",
 		      cmd_power_fake, 2, 2),
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+	SHELL_CMD_ARG(sleep, NULL, "Deep sleep with a timer wake: sleep <seconds>",
+		      cmd_power_sleep, 2, 0),
+#endif
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(power, &sub_power, "Battery / power status", cmd_power_show);

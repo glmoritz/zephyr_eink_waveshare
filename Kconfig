@@ -454,6 +454,26 @@ config POWER_CONFIRM_SAMPLES
 	help
 	  A WiFi transmit burst can sag the cell voltage for one sample.
 
+config POWER_DEEP_SLEEP
+	bool "Deep sleep (phase 4, docs/POWER.md)"
+	default y
+	depends on SOC_SERIES_ESP32S3
+	select POWEROFF
+	help
+	  Deep sleep through sys_poweroff() with ESP32 wake sources. A wake is
+	  a reset: ROM, MCUboot, then the app. Only POWEROFF is needed, not
+	  CONFIG_PM (CONFIG_PM's automatic light sleep breaks WiFi on this
+	  Zephyr: docs/power/2026-12-09-bench section 7).
+
+config POWER_SLEEP_DISCONNECT_MS
+	int "Wait after the WiFi disconnect request before sleeping (ms)"
+	default 300
+	range 0 5000
+	depends on POWER_DEEP_SLEEP
+	help
+	  Lets the deauthentication frame reach the AP, so the AP does not
+	  hold a stale session for this station when it wakes.
+
 endmenu
 
 source "Kconfig.zephyr"
