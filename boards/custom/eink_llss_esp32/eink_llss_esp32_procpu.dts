@@ -195,6 +195,15 @@
 				prefix = [45 50];
 				checksum = <4>;
 			};
+
+			/* Id of the server frame on the glass (display_thread.c) */
+			glass_frame_retention: retention@50 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x50 0x50>;
+				prefix = [46 49]; /* "FI" */
+				checksum = <4>;
+			};
 		};
 	};
 };

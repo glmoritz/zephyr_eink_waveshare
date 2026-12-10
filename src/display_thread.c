@@ -26,6 +26,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/retention/retention.h>
 
 #include <lvgl.h>
 
@@ -90,6 +91,7 @@ struct frame_slot {
 	uint8_t *buf;
 	size_t   len;
 	bool     full_refresh; /* server hint: full e-ink refresh for this frame */
+	char     id[DISPLAY_FRAME_ID_LEN]; /* server frame id ("" = unknown) */
 };
 
 static struct frame_slot fb_front  = { .buf = frame_mem[0] };
@@ -505,6 +507,54 @@ bool ui_test_hold_active(void)
 }
 #endif
 
+/* Id of the server frame on the glass, kept across deep sleep in a
+ * zephyr,retention area: after a wake the LLSS thread fetches that frame
+ * again and hands it to the driver as the partial's previous image
+ * (display_set_glass_baseline). Written only when the driver's copy of the
+ * glass equals the server bitmap byte for byte; any other refresh clears it,
+ * so an overlay (toast, press feedback, status) never passes for the frame.
+ * The `epd` bench shell refreshes behind its back: a wake after it is mangled. */
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(glass_frame_retention))
+#define GLASS_RET DEVICE_DT_GET(DT_NODELABEL(glass_frame_retention))
+#else
+#define GLASS_RET NULL
+#endif
+
+/* Read at init, after a wake that kept the glass; "" otherwise. */
+static char boot_glass_id[DISPLAY_FRAME_ID_LEN];
+
+static void glass_note(const char *id)
+{
+	const struct device *ret = GLASS_RET;
+	char rec[DISPLAY_FRAME_ID_LEN] = {0};
+
+	if ((ret == NULL) || !device_is_ready(ret)) {
+		return;
+	}
+	if ((id == NULL) || (id[0] == '\0')) {
+		(void)retention_clear(ret);
+		return;
+	}
+	(void)snprintf(rec, sizeof(rec), "%s", id);
+	if (retention_write(ret, 0, (const uint8_t *)rec, sizeof(rec)) < 0) {
+		LOG_WRN("Glass frame id not kept");
+	}
+}
+
+static void glass_restore(void)
+{
+	const struct device *ret = GLASS_RET;
+
+	boot_glass_id[0] = '\0';
+	if ((ret == NULL) || !device_is_ready(ret) || (retention_is_valid(ret) != 1)) {
+		return;
+	}
+	if (retention_read(ret, 0, (uint8_t *)boot_glass_id, sizeof(boot_glass_id)) < 0) {
+		boot_glass_id[0] = '\0';
+	}
+	boot_glass_id[sizeof(boot_glass_id) - 1U] = '\0';
+}
+
 void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 {
 	const struct device *disp = DEVICE_DT_GET(DISPLAY_NODE);
@@ -559,6 +609,8 @@ void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 		custom_ssd16xx_refresh_partial(disp);
 	}
 
+	glass_note(NULL);
+
 #ifdef CONFIG_LLSS_EPD_FAST_DRIVE
 	/* Fast drive returns after its first scan(s); the display thread spends
 	 * the rest of the pulse budget between other work. Wake it in case this
@@ -581,6 +633,7 @@ void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 void ui_lvgl_flush_saver(enum ui_refresh_ctx ctx)
 {
 	resume_quiet = false;
+	glass_note(NULL);
 #if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
 	const struct device *disp = DEVICE_DT_GET(DISPLAY_NODE);
 
@@ -661,7 +714,7 @@ static const lv_color32_t i1_palette[2] = {
  * disabled), so there is no full-screen RGB expansion and no PNG decode.
  */
 static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
-				 bool full_refresh)
+				 bool full_refresh, const char *id)
 {
 	static bool first_frame = true;
 	bool was_first = first_frame;
@@ -753,6 +806,15 @@ static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 			(was_first && !resume_quiet) || saver_returned || full_refresh;
 		ui_lvgl_flush(false,
 			      force_full ? UI_CTX_SWITCH : UI_CTX_SERVER);
+#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+		if (custom_ssd16xx_glass_is(DEVICE_DT_GET(DISPLAY_NODE),
+					    slot + LLSS_I1_PALETTE_BYTES, bitmap_len)) {
+			glass_note(id);
+			LOG_INF("Glass shows frame %s", id);
+		} else {
+			LOG_INF("Glass differs from frame %s: its id is not kept", id);
+		}
+#endif
 	}
 }
 
@@ -832,7 +894,7 @@ static void display_thread_fn(void *arg1, void *arg2, void *arg3)
 			LOG_INF("Displaying frame (%zu bytes, %s)",
 				fb_back.len, fb_back.full_refresh ? "full" : "partial");
 			display_frame_locked(fb_back.buf, fb_back.len,
-					     fb_back.full_refresh);
+					     fb_back.full_refresh, fb_back.id);
 		}
 		/* A frame flushes the panel itself, except under the power lock
 		 * (display_frame_locked() returns without a flush then). */
@@ -946,6 +1008,7 @@ void ui_init(void)
 	resume_quiet = custom_ssd16xx_glass_kept(DEVICE_DT_GET(DISPLAY_NODE));
 #endif
 	if (resume_quiet) {
+		glass_restore();
 		LOG_INF("Wake: the glass keeps the last image; no boot splash");
 	} else {
 		ui_lvgl_flush(false, UI_CTX_SWITCH);
@@ -1082,7 +1145,35 @@ uint8_t *display_frame_write_buf(size_t *cap)
 	return fb_front.buf + LLSS_I1_PALETTE_BYTES;
 }
 
-int display_frame_submit(size_t len, bool full_refresh)
+int display_glass_frame_id(char *out, size_t size)
+{
+	if (!display_worker_ready) {
+		return -EAGAIN;
+	}
+	if ((out == NULL) || (size == 0U)) {
+		return -EINVAL;
+	}
+	strncpy(out, boot_glass_id, size - 1U);
+	out[size - 1U] = '\0';
+	return 0;
+}
+
+int display_set_glass_baseline(const uint8_t *bitmap, size_t len)
+{
+#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+	k_mutex_lock(&lvgl_mutex, K_FOREVER);
+	int err = custom_ssd16xx_set_baseline(DEVICE_DT_GET(DISPLAY_NODE), bitmap, len);
+
+	k_mutex_unlock(&lvgl_mutex);
+	return err;
+#else
+	ARG_UNUSED(bitmap);
+	ARG_UNUSED(len);
+	return -ENOTSUP;
+#endif
+}
+
+int display_frame_submit(size_t len, bool full_refresh, const char *id)
 {
 	if (!display_worker_ready) {
 		return -ENODEV;
@@ -1096,6 +1187,11 @@ int display_frame_submit(size_t len, bool full_refresh)
 	k_mutex_lock(&fb_mutex, K_FOREVER);
 	fb_front.len          = len;
 	fb_front.full_refresh = full_refresh;
+	fb_front.id[0] = '\0';
+	if (id != NULL) {
+		strncpy(fb_front.id, id, sizeof(fb_front.id) - 1U);
+		fb_front.id[sizeof(fb_front.id) - 1U] = '\0';
+	}
 	struct frame_slot tmp = fb_middle;
 
 	fb_middle = fb_front;

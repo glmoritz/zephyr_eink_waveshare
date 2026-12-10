@@ -355,10 +355,9 @@ struct custom_ssd16xx_data {
 	struct custom_ssd16xx_fast fast;
 #endif
 
-	/* The controller's RED RAM holds the image on the glass while the MCU
-	 * copy (prev_bw_plane) is unknown: set after a wake from our suspend,
-	 * cleared by the next RAM write. Lets the first partial skip the
-	 * prev->RED write instead of promoting to a full (flashing) refresh. */
+	/* The glass still shows what it showed before our suspend: set after
+	 * such a wake, cleared by the next RAM write. The app skips its boot
+	 * splash; a partial still needs the previous frame (set_baseline). */
 	bool ram_baseline;
 };
 
@@ -579,27 +578,25 @@ static int custom_ssd16xx_reset_ram_ptr(const struct device *dev)
 	return custom_ssd16xx_write_cmd(dev, SSD16XX_CMD_RAM_Y_COUNTER, tmp, 2);
 }
 
-/* A partial is possible: mono, a known baseline (MCU shadow, or the
- * controller RAM after a wake), no gray codes on glass, floor not reached. */
+/* A partial is possible: mono, the previous frame known to the MCU (from
+ * this boot, or set_baseline() after a wake), no gray codes on glass, floor
+ * not reached. The controller RAM alone is not trusted after a wake: on the
+ * 2026-12-10 battery run, partials that relied on it left artifacts where
+ * the image changed. */
 static bool custom_ssd16xx_can_partial(const struct custom_ssd16xx_data *data)
 {
 	return (data->color_mode == CUSTOM_SSD16XX_MONO) &&
-	       (data->prev_valid || data->ram_baseline) && !data->in_gray &&
+	       data->prev_valid && !data->in_gray &&
 	       ((data->full_refresh_interval == 0U) ||
 		(data->partial_count < data->full_refresh_interval));
 }
 
-/* Previous frame -> RED RAM, the image the controller diffs against. After a
- * wake from suspend the controller still holds it and the MCU shadow is
- * gone: leave the RAM alone. */
+/* Previous frame -> RED RAM, the image the controller diffs against. */
 static int custom_ssd16xx_write_prev(const struct device *dev)
 {
 	struct custom_ssd16xx_data *data = dev->data;
 	int32_t err;
 
-	if (!data->prev_valid && data->ram_baseline) {
-		return 0;
-	}
 	err = custom_ssd16xx_reset_ram_ptr(dev);
 	if (err < 0) {
 		return err;
@@ -2113,6 +2110,27 @@ bool custom_ssd16xx_glass_kept(const struct device *dev)
 	const struct custom_ssd16xx_data *data = dev->data;
 
 	return data->ram_baseline;
+}
+
+int custom_ssd16xx_set_baseline(const struct device *dev, const uint8_t *img, size_t len)
+{
+	struct custom_ssd16xx_data *data = dev->data;
+
+	if ((img == NULL) || (len != CUSTOM_SSD16XX_BUF_BYTES)) {
+		return -EINVAL;
+	}
+	memcpy(data->prev_bw_plane, img, CUSTOM_SSD16XX_BUF_BYTES);
+	data->prev_valid = true;
+	return 0;
+}
+
+bool custom_ssd16xx_glass_is(const struct device *dev, const uint8_t *img, size_t len)
+{
+	const struct custom_ssd16xx_data *data = dev->data;
+
+	return (img != NULL) && (len == CUSTOM_SSD16XX_BUF_BYTES) && data->prev_valid &&
+	       !data->in_gray && (data->color_mode == CUSTOM_SSD16XX_MONO) &&
+	       (memcmp(data->prev_bw_plane, img, CUSTOM_SSD16XX_BUF_BYTES) == 0);
 }
 
 static int custom_ssd16xx_init(const struct device *dev)

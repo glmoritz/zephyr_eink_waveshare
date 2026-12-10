@@ -108,14 +108,24 @@ board side, not in firmware.
 
 ## Weekend run (started 2026-12-10)
 
+**Run `wk1` was stopped after 18 cycles.** All 18 sleeps worked on the first
+try, but the partial refreshes drew the changed digits wrong: sometimes
+overlapped with the old digits, sometimes partly erased. A blank RAM can't
+do that (all 0x00 only erases, all 0xFF only overlaps), so the controller's
+RED RAM held a real image, older than the glass. The firmware now fetches
+the frame on the glass again after a wake and writes RED itself (POWER.md,
+"No flash on wake"). Run `wk2` restarted at 17:18 from 100 % with that
+firmware; each wake now carries one more 48 KB fetch. The description below
+applies to both runs.
+
 An 800 mAh battery-simulator discharge of the 1-minute cycle.
-- **Setup:** `scripts/power/batsim_run.py wk1 50 2026-12-14T09:00` on
+- **Setup:** `scripts/power/batsim_run.py wk2 50 2026-12-14T09:00` on
   labsc21 (`~/claude_pwr`), with the NGM201 at `BATT:SIM 1`,
   `CAP:LIM 0.8`, SoC 100 % and the Li-ion model (4.2 V full, 3.3 V empty,
   0.15 Ω).
 - **Driver:** it starts when the kit reports `usb: no`. It sends the kit back
   to sleep after each frame and checks every sleep on the measured current.
-- **Logs:** `batsim/wk1.csv` and `batsim/wk1.events`. The CSV has one row per
+- **Logs:** `batsim/wkN.csv` and `batsim/wkN.events`. The CSV has one row per
   10 s window with the NGM201's gapless statistics for that window
   (average, min and max current, average power), the running energy total,
   and the simulated SoC, Voc and capacity. The `.events` file has the

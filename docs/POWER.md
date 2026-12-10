@@ -305,7 +305,15 @@ Still open:
     area;
   - the wake logs "EPD resumed: N partials since full, glass kept" and
     skips the boot splash, so the first frame is a partial;
-  - checked on the glass.
+  - **the partial gets its "previous" image from the server, not the
+    controller RAM.** On the first battery run, partials that trusted the
+    RAM after a wake drew the changed digits overlapped or partly erased.
+    Now the frame id on the glass is kept in a `zephyr,retention` area, and
+    only when the driver's copy equals the server bitmap byte for byte. The
+    wake fetches that frame again and loads it with
+    `custom_ssd16xx_set_baseline()`. Without one, the driver refreshes in
+    full. Cost: one more 48 KB fetch, about 0.6–0.8 s per wake that changes
+    the frame. Checked on the glass (3 wakes).
 - **DHCP lease kept across deep sleep** (`modules/wifi_prov/lease_cache.c`,
   `lease_plan.c`, ztest `tests/lease_plan`):
   - the lease sits in a `zephyr,retention` area;
@@ -342,7 +350,6 @@ Still open:
    go back to sleep. Today the bench harness (`scripts/power/cycles.py`)
    sends `power sleep` over telnet instead.
 2. **Retain more across sleep**, with `zephyr,retention` like the lease:
-   - the last frame id (each wake now redraws the current frame once);
    - the TLS session and `llss_storage`'s server address cache (the wake
      still resolves DNS and runs a full TLS handshake);
    - the 30-minute floor for full refreshes.
@@ -355,6 +362,10 @@ Still open:
    cell.
 
 **Open:**
+- Why the SSD1677 RAM no longer matches the glass after a wake (the
+  overlap-and-erase mix says it held a real but older image, not a blank).
+  Moot for the firmware, which now rewrites it; it matters only if we want
+  to drop the extra fetch.
 - `power sleep` sent over telnet right after a frame is sometimes lost
   before it reaches the shell (bench report, "Open").
 - From 2026-12-09:

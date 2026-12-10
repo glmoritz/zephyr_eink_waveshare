@@ -85,6 +85,12 @@ static char access_token[LLSS_TOKEN_MAX];
 static char hardware_id[16];
 static char last_frame_id[64];
 
+/* After a wake that kept the glass: the id of the frame it shows, until that
+ * frame is fetched again as the first partial's previous image ("" = none
+ * owed). Also seeds last_frame_id, so an unchanged frame is not fetched. */
+static char glass_frame_id[DISPLAY_FRAME_ID_LEN];
+static bool glass_probed;
+
 /* Latest pressed-strip ids advertised by the server. Updated on every state
  * or input response; consumed by prefetch_pending_strips() which fills the
  * SPIRAM strip cache so the press handler can blit feedback without an HTTP
@@ -986,8 +992,62 @@ static void critical_hold(void)
 	LOG_INF("Battery no longer critical: LLSS resumes");
 }
 
+static void glass_probe(void)
+{
+	int err;
+
+	if (glass_probed) {
+		return;
+	}
+	err = display_glass_frame_id(glass_frame_id, sizeof(glass_frame_id));
+	if (err == -EAGAIN) {
+		return;
+	}
+	glass_probed = true;
+	if (err < 0) {
+		glass_frame_id[0] = '\0';
+	} else if ((glass_frame_id[0] != '\0') && (last_frame_id[0] == '\0')) {
+		strncpy(last_frame_id, glass_frame_id, sizeof(last_frame_id) - 1U);
+		LOG_INF("Wake: the glass shows frame %s", glass_frame_id);
+	} else {
+		/* nothing kept, or a frame id already known */
+	}
+}
+
+/* Fetch the frame on the glass into dst and hand it to the driver as the
+ * previous image. 0 when nothing was owed or it worked; -EACCES keeps it
+ * owed for after the token refresh; any other failure gives up (the
+ * refresh is then full). */
+static int32_t glass_baseline(uint8_t *dst, size_t cap)
+{
+	size_t len = 0;
+	int32_t rc;
+
+	if (glass_frame_id[0] == '\0') {
+		return 0;
+	}
+	rc = llss_fetch_frame(access_token, device_id, glass_frame_id, dst, cap, &len);
+	session_close_on_net_error(rc);
+	if (rc == -EACCES) {
+		return rc;
+	}
+	if (rc == 0) {
+		rc = display_set_glass_baseline(dst, len);
+	}
+	if (rc == 0) {
+		LOG_INF("Glass frame %s fetched as the partial baseline", glass_frame_id);
+	} else {
+		LOG_WRN("Glass frame %s not fetched (%d): the refresh will be full",
+			glass_frame_id, rc);
+	}
+	glass_frame_id[0] = '\0';
+	return 0;
+}
+
 static enum app_state do_poll(void)
 {
+	glass_probe();
+
 	int32_t rc = session_ensure();
 
 	if (rc < 0) {
@@ -1145,6 +1205,10 @@ static enum app_state do_fetch_frame(void)
 		return STATE_POLLING;
 	}
 
+	if (glass_baseline(dst, cap) == -EACCES) {
+		return STATE_REFRESHING;
+	}
+
 	rc = llss_fetch_frame(access_token, device_id, last_frame_id,
 			      dst, cap, &png_len);
 	session_close_on_net_error(rc);
@@ -1177,7 +1241,8 @@ static enum app_state do_fetch_frame(void)
 #endif
 
 	if (png_len > 0) {
-		int32_t drc = display_frame_submit(png_len, latest_full_refresh);
+		int32_t drc = display_frame_submit(png_len, latest_full_refresh,
+						    last_frame_id);
 		latest_full_refresh = false; /* one-shot hint */
 
 		if (drc < 0) {

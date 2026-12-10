@@ -28,6 +28,15 @@ enum custom_ssd16xx_color_mode {
  * screen alone (no boot splash) and the first change is a partial. */
 bool custom_ssd16xx_glass_kept(const struct device *dev);
 
+/* The image on the glass, when the app knows it (after a wake the MCU copy
+ * is gone): the next partial writes it to the controller's RED RAM as the
+ * "previous" frame instead of trusting what the RAM kept. len must be the
+ * full 1bpp plane (800x480/8). Call under the lock that serialises refreshes. */
+int custom_ssd16xx_set_baseline(const struct device *dev, const uint8_t *img, size_t len);
+
+/* True when the last completed mono refresh put exactly img on the glass. */
+bool custom_ssd16xx_glass_is(const struct device *dev, const uint8_t *img, size_t len);
+
 /* Full GC refresh (~2s). Renders both mono and 2-gray content correctly and
  * resets the panel's internal "previous frame" to the current framebuffer.
  */

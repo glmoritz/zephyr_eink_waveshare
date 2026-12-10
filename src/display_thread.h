@@ -197,6 +197,9 @@ bool ui_status_overlay_visible(void);
  * @param cap  If non-NULL, set to the buffer capacity in bytes.
  * @return Pointer to the current write buffer (valid until the next submit).
  */
+/* Server frame ids, as llss_client returns them (frame_id[64]). */
+#define DISPLAY_FRAME_ID_LEN 64
+
 uint8_t *display_frame_write_buf(size_t *cap);
 
 /**
@@ -210,8 +213,27 @@ uint8_t *display_frame_write_buf(size_t *cap);
  *                      Use for frames where ghosting from a partial
  *                      refresh would be objectionable (move applied, view
  *                      mode change, etc.).
+ * @param id  Server frame id, kept across deep sleep while this frame alone
+ *            is on the glass (see display_glass_frame_id). NULL if unknown.
  * @return 0 on success, -ENODEV if display not ready, -EMSGSIZE if too large.
  */
-int display_frame_submit(size_t len, bool full_refresh);
+int display_frame_submit(size_t len, bool full_refresh, const char *id);
+
+/**
+ * After a wake that kept the glass: the id of the server frame it shows,
+ * or "" when unknown (cold boot, or anything else was drawn over it).
+ *
+ * @return 0, -EAGAIN before the display thread has started.
+ */
+int display_glass_frame_id(char *out, size_t size);
+
+/**
+ * Hand the driver the bitmap on the glass (that frame, fetched again), so
+ * the next refresh is a correct partial. Without it the first refresh after
+ * a wake is full.
+ *
+ * @return 0, or a negative errno (-EINVAL: not a full 1bpp frame).
+ */
+int display_set_glass_baseline(const uint8_t *bitmap, size_t len);
 
 #endif /* DISPLAY_THREAD_H_ */
