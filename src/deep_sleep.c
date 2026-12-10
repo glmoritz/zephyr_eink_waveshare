@@ -13,6 +13,7 @@
 
 #include <errno.h>
 
+#include <zephyr/device.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -20,14 +21,22 @@
 #include <zephyr/net/net_if.h>
 #include <zephyr/net/net_mgmt.h>
 #include <zephyr/net/wifi_mgmt.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/sys/poweroff.h>
 
 #include <esp_sleep.h>
+
+#include "display_thread.h"
+
+#define EPD_NODE DT_CHOSEN(zephyr_display)
 
 LOG_MODULE_REGISTER(deep_sleep, LOG_LEVEL_INF);
 
 static const char *wake_cause_name(uint32_t causes)
 {
+	/* No wake source: 0 on older HALs, BIT(ESP_SLEEP_WAKEUP_UNDEFINED) on
+	 * the one in Zephyr 4.6. */
+	causes &= ~BIT(ESP_SLEEP_WAKEUP_UNDEFINED);
 	if (causes == 0u) {
 		return "power-on or reset";
 	}
@@ -67,6 +76,19 @@ int deep_sleep_enter(uint32_t seconds)
 		(void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT, sta, NULL, 0);
 		k_msleep(CONFIG_POWER_SLEEP_DISCONNECT_MS);
 	}
+
+	/* The panel keeps the image unpowered; suspending it keeps the
+	 * controller RAM and the driver's refresh state too, so the wake goes
+	 * on with partial refreshes instead of a flash. lvgl_mutex is never
+	 * released: nothing may touch the panel after this. */
+#if DT_NODE_EXISTS(EPD_NODE)
+	k_mutex_lock(&lvgl_mutex, K_FOREVER);
+	int err = pm_device_action_run(DEVICE_DT_GET(EPD_NODE), PM_DEVICE_ACTION_SUSPEND);
+
+	if (err < 0) {
+		LOG_WRN("Panel suspend: %d (the wake will refresh fully)", err);
+	}
+#endif
 
 	LOG_INF("Deep sleep for %u s", seconds);
 	LOG_PANIC();

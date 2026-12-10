@@ -19,3 +19,10 @@
 	width = <800>;
 	height = <480>;
 };
+
+/* Stable MAC: the firmware derives hardware_id from it (see the note in
+ * native_sim_64.conf). Zephyr 4.6 took the TAP MAC out of Kconfig. */
+&zeth0 {
+	/delete-property/ zephyr,random-mac-address;
+	local-mac-address = [02 00 5e 00 53 ba];
+};

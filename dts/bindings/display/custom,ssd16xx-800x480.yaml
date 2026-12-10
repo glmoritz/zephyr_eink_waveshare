@@ -13,3 +13,11 @@ properties:
     type: phandle-array
     required: true
     description: Busy pin. This panel uses active-high busy signalling.
+
+  retention:
+    type: phandle
+    description: |
+      zephyr,retention area where the driver keeps its refresh state across a
+      device PM suspend and SoC deep sleep (partials since the last full, and
+      whether the controller RAM still holds the image on the glass). Needs
+      at least 8 bytes of data after the prefix and checksum.

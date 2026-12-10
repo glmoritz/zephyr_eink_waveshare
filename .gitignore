@@ -6,3 +6,8 @@ compile_commands.json
 zephyr.bin
 zephyr.elf
 .vscode/
+
+# Scratch builds and their logs (build-46/, build-sim46/, build-arpfix/ ...)
+build-*/
+build-*.log
+__pycache__/

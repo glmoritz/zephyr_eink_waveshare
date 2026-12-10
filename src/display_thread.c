@@ -180,6 +180,14 @@ static struct {
 
 static bool display_worker_ready;
 
+/* A wake from deep sleep found the last image still on the glass and in the
+ * panel controller's RAM (custom_ssd16xx_glass_kept): leave the panel alone
+ * until there is something new to show. Status splashes ("Iniciando",
+ * "Carregando tela") wait under the kept image, the first server frame is a
+ * partial, and any flush (a frame, a button, the power lock) ends it.
+ * Under lvgl_mutex. */
+static bool resume_quiet;
+
 /* =========================================================================
  * LVGL
  * ========================================================================= */
@@ -501,6 +509,8 @@ void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 {
 	const struct device *disp = DEVICE_DT_GET(DISPLAY_NODE);
 
+	resume_quiet = false;
+
 #ifdef CONFIG_LLSS_EPD_TEST_SHELL
 	if (ui_test_hold_active()) {
 		return;
@@ -570,6 +580,7 @@ void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 
 void ui_lvgl_flush_saver(enum ui_refresh_ctx ctx)
 {
+	resume_quiet = false;
 #if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
 	const struct device *disp = DEVICE_DT_GET(DISPLAY_NODE);
 
@@ -736,8 +747,10 @@ static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 	 * screensaver auto-return and a server-side full_refresh hint all force
 	 * a full refresh here (UI_CTX_SWITCH); steady state stays partial. */
 	if (!device_ui_is_active()) {
+		/* The first frame after a quiet wake is just a change from
+		 * what the glass already shows. */
 		const bool force_full =
-			was_first || saver_returned || full_refresh;
+			(was_first && !resume_quiet) || saver_returned || full_refresh;
 		ui_lvgl_flush(false,
 			      force_full ? UI_CTX_SWITCH : UI_CTX_SERVER);
 	}
@@ -823,7 +836,11 @@ static void display_thread_fn(void *arg1, void *arg2, void *arg3)
 		}
 		/* A frame flushes the panel itself, except under the power lock
 		 * (display_frame_locked() returns without a flush then). */
-		if (need_ui_flush && (!have || lock_applied)) {
+		/* A quiet wake keeps status changes under the kept image;
+		 * the power lock still shows. */
+		const bool quiet = resume_quiet && !lock_applied;
+
+		if (need_ui_flush && (!have || lock_applied) && !quiet) {
 			ui_lvgl_flush(false, ui_flush_full ? UI_CTX_SWITCH
 							   : UI_CTX_UI);
 		}
@@ -925,7 +942,14 @@ void ui_init(void)
 	 * a server "notice" arrives. */
 	notice_build_locked();
 
-	ui_lvgl_flush(false, UI_CTX_SWITCH);
+#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+	resume_quiet = custom_ssd16xx_glass_kept(DEVICE_DT_GET(DISPLAY_NODE));
+#endif
+	if (resume_quiet) {
+		LOG_INF("Wake: the glass keeps the last image; no boot splash");
+	} else {
+		ui_lvgl_flush(false, UI_CTX_SWITCH);
+	}
 
 	k_mutex_unlock(&lvgl_mutex);
 

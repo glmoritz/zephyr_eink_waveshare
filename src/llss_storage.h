@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <autoconf.h>
+#include <zephyr/autoconf.h>
 
 #ifdef __cplusplus
 extern "C" {

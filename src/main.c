@@ -12,7 +12,7 @@
 
 #include <stdint.h>
 
-#include <app_version.h>
+#include <zephyr/app_version.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>

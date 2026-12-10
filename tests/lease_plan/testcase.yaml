@@ -1,0 +1,7 @@
+tests:
+  hello_eink.lease_plan:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: net
+    timeout: 60

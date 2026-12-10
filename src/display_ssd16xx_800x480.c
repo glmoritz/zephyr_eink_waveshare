@@ -9,12 +9,21 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/retention/retention.h>
+
+#ifdef CONFIG_SOC_SERIES_ESP32S3
+#include <driver/gpio.h>
+#endif
 
 #include "custom_ssd16xx.h"
 
 LOG_MODULE_REGISTER(custom_ssd16xx_800x480, CONFIG_DISPLAY_LOG_LEVEL);
 
 #define CUSTOM_SSD16XX_BUSY_TIMEOUT_MS    2000U
+/* 0x10 parameter: deep sleep mode 1, RAM retained (mode 2 = 0x03 loses it).
+ * Leaving it takes a hardware reset. */
+#define SSD16XX_DEEP_SLEEP_MODE1_KEEP_RAM 0x01
 #define CUSTOM_SSD16XX_REFRESH_TIMEOUT_MS 15000U
 
 /* SSD1677 / SSD1681-family command register addresses */
@@ -280,6 +289,21 @@ struct custom_ssd16xx_config {
 	struct gpio_dt_spec busy_gpio;
 	uint16_t width;
 	uint16_t height;
+	/* zephyr,retention area for the state kept across a suspend (NULL if
+	 * the node has no `retention` phandle). */
+	const struct device *retention;
+	/* SoC pad number of the parent mipi-dbi node's reset line, held at its
+	 * inactive level while the SoC is in deep sleep. */
+	uint8_t rst_io;
+};
+
+/* Kept across a suspend in the `retention` area. Written at
+ * PM_DEVICE_ACTION_SUSPEND, read and cleared at init: only a boot that
+ * follows our own suspend trusts it, any other reset starts from scratch. */
+struct custom_ssd16xx_retained {
+	uint32_t partial_count; /* partials since the last full (ghosting floor) */
+	uint8_t ram_is_glass;   /* controller RED RAM == the image on the glass */
+	uint8_t reserved[3];    /* zero */
 };
 
 struct custom_ssd16xx_data {
@@ -325,11 +349,17 @@ struct custom_ssd16xx_data {
 
 	/* Active pixel format. MONO01 = native 1bpp (write() is a memcpy);
 	 * L_8 keeps the dormant dither/GRAY2/GRAY_MARK conversion path alive. */
-	enum display_pixel_format pixel_format;
+	pixel_format_t pixel_format;
 
 #ifdef CONFIG_LLSS_EPD_FAST_DRIVE
 	struct custom_ssd16xx_fast fast;
 #endif
+
+	/* The controller's RED RAM holds the image on the glass while the MCU
+	 * copy (prev_bw_plane) is unknown: set after a wake from our suspend,
+	 * cleared by the next RAM write. Lets the first partial skip the
+	 * prev->RED write instead of promoting to a full (flashing) refresh. */
+	bool ram_baseline;
 };
 
 /* Record framebuffer rows [y, y+h) as written (fast-drive diff window). */
@@ -519,6 +549,10 @@ static int custom_ssd16xx_reset_ram_ptr(const struct device *dev)
 	uint8_t tmp[4];
 	int32_t err;
 
+	/* Every plane write starts here: from now on the controller RAM is no
+	 * longer the kept baseline. */
+	data->ram_baseline = false;
+
 	/* The fast engine narrows the Y window to the rows it rewrites; every
 	 * full-plane writer starts here, so widen it back first. */
 	if (!data->ram_window_full) {
@@ -543,6 +577,35 @@ static int custom_ssd16xx_reset_ram_ptr(const struct device *dev)
 	tmp[0] = (CUSTOM_SSD16XX_ROWS - 1) & 0xFF;
 	tmp[1] = ((CUSTOM_SSD16XX_ROWS - 1) >> 8) & 0x01;
 	return custom_ssd16xx_write_cmd(dev, SSD16XX_CMD_RAM_Y_COUNTER, tmp, 2);
+}
+
+/* A partial is possible: mono, a known baseline (MCU shadow, or the
+ * controller RAM after a wake), no gray codes on glass, floor not reached. */
+static bool custom_ssd16xx_can_partial(const struct custom_ssd16xx_data *data)
+{
+	return (data->color_mode == CUSTOM_SSD16XX_MONO) &&
+	       (data->prev_valid || data->ram_baseline) && !data->in_gray &&
+	       ((data->full_refresh_interval == 0U) ||
+		(data->partial_count < data->full_refresh_interval));
+}
+
+/* Previous frame -> RED RAM, the image the controller diffs against. After a
+ * wake from suspend the controller still holds it and the MCU shadow is
+ * gone: leave the RAM alone. */
+static int custom_ssd16xx_write_prev(const struct device *dev)
+{
+	struct custom_ssd16xx_data *data = dev->data;
+	int32_t err;
+
+	if (!data->prev_valid && data->ram_baseline) {
+		return 0;
+	}
+	err = custom_ssd16xx_reset_ram_ptr(dev);
+	if (err < 0) {
+		return err;
+	}
+	return custom_ssd16xx_write_raw(dev, SSD16XX_CMD_WRITE_RED_RAM, data->prev_bw_plane,
+					CUSTOM_SSD16XX_BUF_BYTES);
 }
 
 /* Mark the framebuffer as the new "previous" frame after a successful refresh. */
@@ -727,12 +790,7 @@ static int custom_ssd16xx_do_partial(const struct device *dev)
 	uint32_t t_pre0 = k_uptime_get_32();
 
 	/* Previous frame -> RED RAM (the image the controller diffs against) */
-	err = custom_ssd16xx_reset_ram_ptr(dev);
-	if (err < 0) {
-		return err;
-	}
-	err = custom_ssd16xx_write_raw(dev, SSD16XX_CMD_WRITE_RED_RAM, data->prev_bw_plane,
-				       CUSTOM_SSD16XX_BUF_BYTES);
+	err = custom_ssd16xx_write_prev(dev);
 	if (err < 0) {
 		return err;
 	}
@@ -809,6 +867,7 @@ static int custom_ssd16xx_do_partial(const struct device *dev)
 	uint32_t t_memcpy0 = k_uptime_get_32();
 
 	memcpy(data->prev_bw_plane, data->bw_plane, CUSTOM_SSD16XX_BUF_BYTES);
+	data->prev_valid = true;
 
 	/* TEMP instrumentation: pre/post = SPI plane writes (2 then 1), wave =
 	 * panel waveform (yields on k_msleep(5)), cpy = the 48 KB prev-plane
@@ -852,15 +911,13 @@ int custom_ssd16xx_refresh_partial(const struct device *dev)
 	 * diff premise; the periodic floor clears ghosting. Any of these
 	 * falls back to a full refresh.
 	 */
-	if (data->color_mode == CUSTOM_SSD16XX_GRAY2 || !data->prev_valid ||
-	    data->in_gray ||
-	    (data->full_refresh_interval != 0U &&
-	     data->partial_count >= data->full_refresh_interval)) {
+	if (!custom_ssd16xx_can_partial(data)) {
 		return custom_ssd16xx_do_full(dev);
 	}
 
 #ifdef CONFIG_LLSS_EPD_FAST_DRIVE
-	if (data->fast.enabled) {
+	/* The engine needs the MCU shadow; a RAM-only baseline goes plain. */
+	if (data->fast.enabled && data->prev_valid) {
 		int err = custom_ssd16xx_fast_run(dev, data->fast.cfg.sync_scans);
 		const struct custom_ssd16xx_fast_stats *st = &data->fast.st;
 
@@ -922,20 +979,12 @@ int custom_ssd16xx_refresh_partial_deep(const struct device *dev)
 	int32_t err;
 
 	/* Same preconditions as the fast partial (see refresh_partial). */
-	if (data->color_mode != CUSTOM_SSD16XX_MONO || !data->prev_valid ||
-	    data->in_gray ||
-	    (data->full_refresh_interval != 0U &&
-	     data->partial_count >= data->full_refresh_interval)) {
+	if (!custom_ssd16xx_can_partial(data)) {
 		return custom_ssd16xx_do_full(dev);
 	}
 
 	/* Previous frame -> RED RAM, new frame -> BW RAM (transition index). */
-	err = custom_ssd16xx_reset_ram_ptr(dev);
-	if (err < 0) {
-		return err;
-	}
-	err = custom_ssd16xx_write_raw(dev, SSD16XX_CMD_WRITE_RED_RAM, data->prev_bw_plane,
-				       CUSTOM_SSD16XX_BUF_BYTES);
+	err = custom_ssd16xx_write_prev(dev);
 	if (err < 0) {
 		return err;
 	}
@@ -972,6 +1021,7 @@ int custom_ssd16xx_refresh_partial_deep(const struct device *dev)
 	}
 
 	memcpy(data->prev_bw_plane, data->bw_plane, CUSTOM_SSD16XX_BUF_BYTES);
+	data->prev_valid = true;
 	data->partial_count++;
 	LOG_DBG("EPD deep partial complete (%u ms, %u since full)",
 		data->last_refresh_ms, data->partial_count);
@@ -1926,14 +1976,18 @@ static void custom_ssd16xx_get_capabilities(const struct device *dev,
 	 * The L8 path below (ordered dithering, GRAY2, GRAY_MARK) is dormant in
 	 * this configuration, not deleted: revive it by advertising
 	 * PIXEL_FORMAT_L_8 here and setting CONFIG_LV_COLOR_DEPTH_8=y. */
-	caps->supported_pixel_formats = PIXEL_FORMAT_MONO01 | PIXEL_FORMAT_L_8;
+	static const pixel_format_t formats[] = {
+		PIXEL_FORMAT_MONO01, PIXEL_FORMAT_L_8, 0, /* zero-terminated */
+	};
+
+	caps->supported_pixel_formats = formats;
 	caps->current_pixel_format = ((struct custom_ssd16xx_data *)dev->data)->pixel_format;
 	caps->screen_info = SCREEN_INFO_EPD | SCREEN_INFO_MONO_MSB_FIRST |
 			    SCREEN_INFO_X_ALIGNMENT_WIDTH;
 }
 
 static int custom_ssd16xx_set_pixel_format(const struct device *dev,
-					   const enum display_pixel_format pf)
+					   const pixel_format_t pf)
 {
 	struct custom_ssd16xx_data *data = dev->data;
 
@@ -1942,6 +1996,123 @@ static int custom_ssd16xx_set_pixel_format(const struct device *dev,
 	}
 	data->pixel_format = pf;
 	return 0;
+}
+
+/* Hold the reset pad at its current (inactive) level through deep sleep, or
+ * release it. Deep sleep resets the GPIO registers, so the pad is held as
+ * the ESP pinctrl binding advises for poweroff (gpio_hold_en before it); a
+ * low reset would also be the panel's wake-up signal. */
+static void custom_ssd16xx_hold_reset(const struct custom_ssd16xx_config *config, bool hold)
+{
+#ifdef CONFIG_SOC_SERIES_ESP32S3
+	if (hold) {
+		(void)gpio_hold_en((gpio_num_t)config->rst_io);
+		/* Digital pads hold through deep sleep only with this (the
+		 * same call Zephyr's ESP GPIO driver makes under CONFIG_PM). */
+		gpio_deep_sleep_hold_en();
+	} else {
+		(void)gpio_hold_dis((gpio_num_t)config->rst_io);
+	}
+#else
+	ARG_UNUSED(config);
+	ARG_UNUSED(hold);
+#endif
+}
+
+/* Read the state kept by the last suspend, then clear it: a later reset that
+ * did not go through suspend must not find it. */
+static void custom_ssd16xx_restore(const struct device *dev)
+{
+	const struct custom_ssd16xx_config *config = dev->config;
+	struct custom_ssd16xx_data *data = dev->data;
+	struct custom_ssd16xx_retained rec = {0};
+
+	if ((config->retention == NULL) || !device_is_ready(config->retention)) {
+		return;
+	}
+	if ((retention_is_valid(config->retention) == 1) &&
+	    (retention_read(config->retention, 0, (uint8_t *)&rec, sizeof(rec)) == 0)) {
+		data->partial_count = rec.partial_count;
+		data->ram_baseline = (rec.ram_is_glass != 0U);
+		LOG_INF("EPD resumed: %u partials since full, glass %s", rec.partial_count,
+			data->ram_baseline ? "kept" : "unknown");
+	}
+	(void)retention_clear(config->retention);
+}
+
+/* Keep what the next boot needs to go on without a full refresh. */
+static void custom_ssd16xx_retain(const struct device *dev)
+{
+	const struct custom_ssd16xx_config *config = dev->config;
+	const struct custom_ssd16xx_data *data = dev->data;
+	struct custom_ssd16xx_retained rec = {
+		.partial_count = data->partial_count,
+		/* Every completed mono refresh leaves RED RAM == glass. */
+		.ram_is_glass = ((data->prev_valid || data->ram_baseline) && !data->in_gray &&
+				 (data->color_mode == CUSTOM_SSD16XX_MONO)) ? 1U : 0U,
+	};
+	int err;
+
+#ifdef CONFIG_LLSS_EPD_FAST_DRIVE
+	if (data->fast.enabled) {
+		rec.ram_is_glass = 0U; /* the engine's RED writes are not tracked here */
+	}
+#endif
+	if ((config->retention == NULL) || !device_is_ready(config->retention)) {
+		return;
+	}
+	err = retention_write(config->retention, 0, (const uint8_t *)&rec, sizeof(rec));
+	if (err < 0) {
+		LOG_WRN("EPD state not kept: %d", err);
+	}
+}
+
+/* Controller deep sleep mode 1: RAM kept, a few uA. Leaving it takes a
+ * hardware reset (the RESUME action), so the reset line is held high. */
+static int custom_ssd16xx_suspend(const struct device *dev)
+{
+	const struct custom_ssd16xx_config *config = dev->config;
+	const uint8_t mode = SSD16XX_DEEP_SLEEP_MODE1_KEEP_RAM;
+	int err;
+
+	/* write_cmd waits for BUSY first: a refresh in flight completes. */
+	err = custom_ssd16xx_write_cmd(dev, SSD16XX_CMD_DEEP_SLEEP, &mode, 1);
+	if (err < 0) {
+		return err;
+	}
+	custom_ssd16xx_retain(dev);
+	custom_ssd16xx_hold_reset(config, true);
+	return 0;
+}
+
+static int custom_ssd16xx_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	const struct custom_ssd16xx_config *config = dev->config;
+	int err;
+
+	switch (action) {
+	case PM_DEVICE_ACTION_RESUME:
+		/* Also the boot path (pm_device_driver_init). The parent
+		 * configured the reset line inactive; release the held pad to
+		 * it, then the hardware reset in panel_init wakes the panel. */
+		custom_ssd16xx_hold_reset(config, false);
+		err = custom_ssd16xx_panel_init(dev);
+		break;
+	case PM_DEVICE_ACTION_SUSPEND:
+		err = custom_ssd16xx_suspend(dev);
+		break;
+	default:
+		err = -ENOTSUP;
+		break;
+	}
+	return err;
+}
+
+bool custom_ssd16xx_glass_kept(const struct device *dev)
+{
+	const struct custom_ssd16xx_data *data = dev->data;
+
+	return data->ram_baseline;
 }
 
 static int custom_ssd16xx_init(const struct device *dev)
@@ -1976,7 +2147,8 @@ static int custom_ssd16xx_init(const struct device *dev)
 	}
 #endif
 
-	return custom_ssd16xx_panel_init(dev);
+	custom_ssd16xx_restore(dev);
+	return pm_device_driver_init(dev, custom_ssd16xx_pm_action);
 }
 
 #ifdef CONFIG_LLSS_EPD_TEST_SHELL
@@ -2306,6 +2478,11 @@ static DEVICE_API(display, custom_ssd16xx_api) = {
 #define CUSTOM_SSD16XX_FAST_INIT(inst)
 #endif
 
+/* SoC pad of a mipi-dbi node's reset line: ESP32-S3 gpio1 is pads 32-48. */
+#define CUSTOM_SSD16XX_RST_IO(parent) \
+	((uint8_t)(DT_GPIO_PIN(parent, reset_gpios) + \
+		   (DT_SAME_NODE(DT_GPIO_CTLR(parent, reset_gpios), DT_NODELABEL(gpio1)) ? 32U : 0U)))
+
 #define CUSTOM_SSD16XX_DEFINE(inst) \
 	/* 48 KB each — placed in SPIRAM to keep DRAM free. Word-aligned: the \
 	 * fast engine walks the planes 32 pixels at a time. */ \
@@ -2321,11 +2498,14 @@ static DEVICE_API(display, custom_ssd16xx_api) = {
 		.dbi_config = { \
 			.mode = MIPI_DBI_MODE_SPI_4WIRE, \
 			.config = MIPI_DBI_SPI_CONFIG_DT(DT_DRV_INST(inst), \
-				SPI_OP_MODE_MASTER | SPI_WORD_SET(8) | SPI_HOLD_ON_CS | SPI_LOCK_ON, 0), \
+				SPI_OP_MODE_CONTROLLER | SPI_WORD_SET(8) | SPI_HOLD_ON_CS | SPI_LOCK_ON, 0), \
 		}, \
 		.busy_gpio = GPIO_DT_SPEC_GET(DT_DRV_INST(inst), busy_gpios), \
 		.width = DT_PROP(DT_DRV_INST(inst), width), \
 		.height = DT_PROP(DT_DRV_INST(inst), height), \
+		.retention = COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, retention), \
+			(DEVICE_DT_GET(DT_INST_PHANDLE(inst, retention))), (NULL)), \
+		.rst_io = CUSTOM_SSD16XX_RST_IO(DT_INST_PARENT(inst)), \
 	}; \
 	static struct custom_ssd16xx_data custom_ssd16xx_data_##inst = { \
 		.bw_plane  = custom_ssd16xx_bw_##inst, \
@@ -2339,7 +2519,8 @@ static DEVICE_API(display, custom_ssd16xx_api) = {
 		.ram_window_full = true, \
 		CUSTOM_SSD16XX_FAST_INIT(inst) \
 	}; \
-	DEVICE_DT_INST_DEFINE(inst, custom_ssd16xx_init, NULL, \
+	PM_DEVICE_DT_INST_DEFINE(inst, custom_ssd16xx_pm_action); \
+	DEVICE_DT_INST_DEFINE(inst, custom_ssd16xx_init, PM_DEVICE_DT_INST_GET(inst), \
 		&custom_ssd16xx_data_##inst, &custom_ssd16xx_cfg_##inst, \
 		POST_KERNEL, CONFIG_DISPLAY_INIT_PRIORITY, &custom_ssd16xx_api);
 

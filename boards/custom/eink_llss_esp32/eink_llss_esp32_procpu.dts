@@ -1,6 +1,6 @@
 /dts-v1/;
 
-#include <espressif/esp32s3/esp32s3_wroom_n16r8.dtsi>
+#include <espressif/esp32s3/esp32s3.dtsi>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 /* Frozen 16 MB MCUboot layout: read the header before touching it. */
 #include "eink_llss_esp32-partitions.dtsi"
@@ -42,7 +42,8 @@
 		status = "okay";
 		spi-dev = <&spi2>;
 		dc-gpios = <&gpio0 9 GPIO_ACTIVE_HIGH>;
-		reset-gpios = <&gpio1 46 GPIO_ACTIVE_LOW>;
+		/* GPIO46: gpio1 numbers its pins from pad 32 (46 = 32 + 14). */
+		reset-gpios = <&gpio1 14 GPIO_ACTIVE_LOW>;
 		write-only;
 		#address-cells = <1>;
 		#size-cells = <0>;
@@ -61,6 +62,7 @@
 			width = <800>;
 			height = <480>;
 			busy-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+			retention = <&epd_retention>;
 		};
 	};
 };
@@ -157,9 +159,61 @@
 	status = "okay";
 };
 
-/* N16R8: 16MB flash + 8MB OPI PSRAM */
+/* State kept across deep sleep (and soft resets; lost on power-on), as in
+ * upstream samples/boards/espressif/deep_sleep: the last 256 B of RTC slow
+ * RAM become retained RAM, holding stock retention areas (each with its own
+ * prefix and CRC32, so what a power-on leaves there reads as invalid). The
+ * board owns the layout so MCUboot and the app agree on it.
+ */
+/ {
+	rtc_retained: memory@50001f00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x50001f00 0x100>;
+		zephyr,memory-region = "RTC_SLOW_RAM_RETAINED_MEM";
+		status = "okay";
+
+		retainedmem {
+			compatible = "zephyr,retained-ram";
+			status = "okay";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* DHCPv4 lease (modules/wifi_prov/lease_cache.c) */
+			dhcp_lease_retention: retention@0 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x0 0x40>;
+				prefix = [4c 54]; /* "LT": lease, bind time in ticks */
+				checksum = <4>;
+			};
+
+			/* EPD refresh state (display_ssd16xx_800x480.c) */
+			epd_retention: retention@40 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x40 0x10>;
+				prefix = [45 50];
+				checksum = <4>;
+			};
+		};
+	};
+};
+
+&rtc_slow_ram {
+	reg = <0x50000000 0x1f00>;
+};
+
+/* RTC timer: runs through deep sleep; stops only at power-on reset. */
+&rtc_timer {
+	status = "okay";
+};
+
+/* N16R8: 16MB flash + 8MB OPI PSRAM. Since Zephyr 8094e61297 the SoC dtsi
+ * sets neither: the board gives flash reg and ranges, and the PSRAM size.
+ */
 &flash0 {
 	reg = <0x0 DT_SIZE_M(16)>;
+	ranges = <0x0 0x0 DT_SIZE_M(16)>;
 };
 
 &psram0 {

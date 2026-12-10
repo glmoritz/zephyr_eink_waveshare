@@ -1,4 +1,5 @@
 #include "wifi_prov.h"
+#include "lease_cache.h"
 
 #include <ctype.h>
 #include <stdint.h>
@@ -370,6 +371,24 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
  * Runs from the net_mgmt callback context (same as the ipv6 re-fire it
  * replaces). Guarded so it never fires for the provisioning-AP iface's own
  * address, nor before the STA link is actually associated. */
+/* A global IPv6 address is still in DAD and none is usable yet. Connecting
+ * then breaks: Zephyr's TCP takes "::" as the local address of a connection
+ * to a global IPv6 destination and keeps it, so it never matches the
+ * SYN-ACKs and times out (CONNECT_TIMEOUT, 10 s). The kept DHCP lease made
+ * IPv4 fast enough to land inside DAD. Same readiness rule as conn_mgr. */
+static bool sta_ipv6_in_dad(void)
+{
+	struct net_if *iface = net_if_get_wifi_sta();
+	struct net_if *pref_iface;
+
+	if (iface == NULL) {
+		return false;
+	}
+	pref_iface = iface;
+	return (net_if_ipv6_get_global_addr(NET_ADDR_TENTATIVE, &iface) != NULL) &&
+	       (net_if_ipv6_get_global_addr(NET_ADDR_PREFERRED, &pref_iface) == NULL);
+}
+
 static void sta_publish_connected(void)
 {
 	char combined[NET_IPV4_ADDR_LEN + 3 + NET_IPV6_ADDR_LEN];
@@ -378,6 +397,11 @@ static void sta_publish_connected(void)
 		return;
 	}
 	if (!ip_str[0] && !ip6_str[0]) {
+		return;
+	}
+	if (sta_ipv6_in_dad()) {
+		/* ipv6_event_handler publishes at the DAD result. */
+		LOG_INF("IPv6 address in DAD: holding CONNECTED until it ends");
 		return;
 	}
 
@@ -418,7 +442,7 @@ static void ipv6_event_handler(struct net_mgmt_event_callback *cb,
 				uint64_t mgmt_event, struct net_if *iface)
 {
 	ARG_UNUSED(cb);
-	ARG_UNUSED(mgmt_event); /* only NET_EVENT_IPV6_ADDR_ADD registered */
+	ARG_UNUSED(mgmt_event); /* ADDR_ADD, DAD_SUCCEED or DAD_FAILED */
 
 	struct net_if_ipv6 *ipv6 = iface->config.ip.ipv6;
 
@@ -426,9 +450,11 @@ static void ipv6_event_handler(struct net_mgmt_event_callback *cb,
 		return;
 	}
 
-	/* Walk unicast addresses looking for a preferred global address */
+	/* Walk unicast addresses looking for a preferred global address:
+	 * a tentative one (in DAD) cannot be a source address yet. */
 	for (int32_t i = 0; i < NET_IF_MAX_IPV6_ADDR; i++) {
-		if (!ipv6->unicast[i].is_used) {
+		if (!ipv6->unicast[i].is_used ||
+		    (ipv6->unicast[i].addr_state != NET_ADDR_PREFERRED)) {
 			continue;
 		}
 		const struct in6_addr *a =
@@ -449,6 +475,10 @@ static void ipv6_event_handler(struct net_mgmt_event_callback *cb,
 		sta_publish_connected();
 		return;
 	}
+
+	/* No usable global address: DAD still running (wait for its result)
+	 * or failed (the address is gone, so IPv4 goes ahead alone). */
+	sta_publish_connected();
 }
 
 /* =========================================================================
@@ -464,6 +494,9 @@ static int sta_connect(const char *ssid, const char *pass)
 	}
 
 	set_default_iface(iface, "STA connect start");
+	/* After a deep sleep: let DHCP ask for the address it had (INIT-REBOOT,
+	 * no start delay) instead of starting over with a DISCOVER. */
+	lease_cache_before_connect(iface, ssid);
 
 	strncpy(ssid_cur, ssid, sizeof(ssid_cur) - 1);
 	set_state(WIFI_PROV_CONNECTING, ssid);
@@ -1085,7 +1118,8 @@ void wifi_prov_init(wifi_prov_cb_t cb)
 	net_mgmt_add_event_callback(&ipv4_cb);
 
 	net_mgmt_init_event_callback(&ipv6_cb, ipv6_event_handler,
-				     NET_EVENT_IPV6_ADDR_ADD);
+				     NET_EVENT_IPV6_ADDR_ADD | NET_EVENT_IPV6_DAD_SUCCEED |
+				     NET_EVENT_IPV6_DAD_FAILED);
 	net_mgmt_add_event_callback(&ipv6_cb);
 }
 

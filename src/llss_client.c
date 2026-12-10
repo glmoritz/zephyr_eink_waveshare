@@ -1,5 +1,5 @@
 #include "llss_client.h"
-#include <app_version.h>
+#include <zephyr/app_version.h>
 #include "llss_storage.h"
 #include "certs/ca_cert.h"
 
@@ -22,7 +22,7 @@
 #include <zephyr/net/tls_credentials.h>
 #include <zephyr/sys/clock.h>
 
-LOG_MODULE_REGISTER(llss_client, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(llss_client, CONFIG_LLSS_CLIENT_LOG_LEVEL);
 
 /* =========================================================================
  * Compile-time constants derived from Kconfig

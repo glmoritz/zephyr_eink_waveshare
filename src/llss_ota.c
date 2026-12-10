@@ -24,7 +24,7 @@
 
 #include "llss_ota.h"
 
-#include <app_version.h>
+#include <zephyr/app_version.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>

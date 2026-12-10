@@ -13,6 +13,17 @@ config WIFI_PROV
 	help
 	  Enables the WiFi provisioning module with captive portal.
 
+# The lease cache reads the RTC timer with counter_get_value_64(): the 32-bit
+# read wraps after ~8.8 h on the ~136 kHz slow clock, shorter than a lease.
+# The ESP32 RTC counter driver implements get_value_64 under
+# COUNTER_64BITS_TICKS, but its Kconfig does not select
+# COUNTER_SUPPORTS_64BITS_TICKS (Zephyr 41dcb539e), so the option cannot be
+# turned on without this. Drop it once upstream selects it.
+config WIFI_PROV_RTC_COUNTER_64
+	def_bool y
+	depends on COUNTER_RTC_ESP32
+	select COUNTER_SUPPORTS_64BITS_TICKS
+
 # Not under "if WIFI_PROV": the app adds this module through
 # ZEPHYR_EXTRA_MODULES and compiles it unconditionally, and WIFI_PROV itself
 # is never enabled.

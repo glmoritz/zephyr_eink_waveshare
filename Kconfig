@@ -474,6 +474,12 @@ config POWER_SLEEP_DISCONNECT_MS
 	  Lets the deauthentication frame reach the AP, so the AP does not
 	  hold a stale session for this station when it wakes.
 
+# Log level of the LLSS HTTPS client (llss_client.c). Its DBG lines time each
+# request phase: DNS, TCP+TLS connect, and the cached-address path.
+module = LLSS_CLIENT
+module-str = LLSS client
+source "subsys/logging/Kconfig.template.log_config"
+
 endmenu
 
 source "Kconfig.zephyr"

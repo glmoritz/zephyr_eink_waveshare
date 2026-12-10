@@ -18,6 +18,16 @@ enum custom_ssd16xx_color_mode {
 	CUSTOM_SSD16XX_GRAY_MARK,
 };
 
+/* Deep sleep: suspend the panel with Zephyr device PM before the SoC powers
+ * off (pm_device_action_run(dev, PM_DEVICE_ACTION_SUSPEND)). The controller
+ * keeps its RAM (deep sleep mode 1), and the driver keeps its refresh state
+ * in the node's `retention` area, so the next boot goes on with partials.
+ *
+ * True after such a wake while the glass still shows what it showed before
+ * the suspend and nothing has been written since: the app can leave the
+ * screen alone (no boot splash) and the first change is a partial. */
+bool custom_ssd16xx_glass_kept(const struct device *dev);
+
 /* Full GC refresh (~2s). Renders both mono and 2-gray content correctly and
  * resets the panel's internal "previous frame" to the current framebuffer.
  */
