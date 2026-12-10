@@ -6,6 +6,14 @@ and the "charge me" screen, and awake-on-battery modes. First goal: about
 32 h on battery without deep sleep. Phases 4–5 are the plan, and phases 1–3
 are built so phase 4 slots in (see "Modes" below).
 
+**Measured 2026-12-09** (R&S NGM201, 500 kS/s): battery-idle 44.2 mA,
+battery-active 53.6 mA. 91 % of idle is the SoC awake at 240 MHz between
+events, so about 18 h on 800 mAh. Cold boot 46–58 s, 25 s of it a
+wifi_prov wait after a rejected first association (fixed the same day:
+25.6 s). Thresholds and charging verified. Details:
+[power/2026-12-09-bench](power/2026-12-09-bench/README.md).
+**Where the work stopped: see "Where we stopped" at the end.**
+
 Battery: **1S Li-ion/LiPo, 800 mAh.** Target: **3 days** on battery
 (a default, to be tuned once the board is measured).
 
@@ -157,6 +165,33 @@ idle on battery ──> [deep sleep: N min timer | any button | (VBUS if IRQ wir
    otherwise → arm wake sources → deep sleep
 ```
 
+**Step 0, done 2026-12-09:**
+`src/deep_sleep.c` and `power sleep <s>`. It disconnects WiFi, arms the
+timer wake, then `sys_poweroff()`. Only `CONFIG_POWEROFF`, no `CONFIG_PM`.
+Verified on Kit2 (on USB):
+- Deep sleep and timer wake work under MCUboot. The wake logs
+  `Wake cause: timer`.
+- **With the disconnect before sleep, the first association on wake
+  succeeds.** The rejected first attempt on every cold boot (reason 202)
+  was the AP holding the session of a station that reset without
+  deauthenticating.
+- Wake to first frame took 31.9 s:
+
+  | Phase | Time |
+  |---|---|
+  | Reset to WiFi start | 4.0 s |
+  | Association | 1.2 s |
+  | DHCP (random 0–10 s initial delay) | 7.0 s |
+  | First DNS query timing out | 5.0 s |
+  | DNS retry, TLS, token refresh | 11.4 s |
+  | Poll to frame on screen | 3.3 s |
+
+  At about 0.5–0.9 mAh per wake, a wake every 5 min alone would use
+  150–250 mAh/day, against a total budget of 265. Wake time is item 1
+  together with the display.
+- The boot does a full panel refresh at 3.9 s (the boot screen): every
+  wake flashes the panel. Item 1 below.
+
 Work items, roughly in risk order:
 
 1. **Display across a reboot without a flash.** At boot the SSD1677 driver
@@ -172,7 +207,12 @@ Work items, roughly in risk order:
 4. **Fast WiFi**: store BSSID and channel, skip the scan. The TLS session
    cache already survives deep sleep (TLS 1.2 tickets).
 5. **Boot time**: check whether MCUboot re-validates the slot-0 signature
-   on every boot. That would cost about 1 s per wake.
+   on every boot. That would cost about 1 s per wake. Measured 2026-12-09
+   (docs/power/2026-12-09-bench §4): the 25 s wait after a rejected first
+   association is fixed, and the first frame now appears at 25.6 s. Still
+   open on the wake path: the AP rejects the first authentication (reason
+   202, +2 s), the DHCP start delay (0–10 s random), the first DNS query
+   timing out (+5 s), and 4 s from reset until WiFi starts.
 6. **Quiescent current**: measure the board in deep sleep (AXP2101 + LDOs +
    PSRAM + MCP23017 + sensors). It sets the battery life more than anything
    in firmware.
@@ -250,3 +290,50 @@ Still open:
 2. N limits for the adaptive period. Proposed: 2–30 min, start at 5.
 3. On critical: deep sleep until USB appears, checked every 30 min?
    Proposed: yes.
+
+## Where we stopped (2026-12-09)
+
+**Done and committed:**
+- Phases 1–3 (monitor, warnings, awake modes), measured on the NGM201:
+  [power/2026-12-09-bench](power/2026-12-09-bench/README.md). Bench
+  tools: `scripts/power/` (`ngmcap.py` FastLog / sweep / battery-sim log,
+  `reduce.py`, `bootlog.py`, `figs_b.py`).
+- wifi_prov: no 25 s wait after a rejected association. First frame after
+  a cold boot: 25.6 s, was 46–58 s.
+- Phase 4 step 0: `src/deep_sleep.c`, `power sleep <s>` (see "Step 0"
+  above).
+
+**Kit2 state:** on USB at labsc21 (103.0.2.11, `ssh labsc21` from pcut),
+running this commit (Debug + `debug.conf`), powered by the NGM201
+(103.0.2.7) in battery-simulator mode at 4.0 V. Flash on labsc21 with
+`docker run --rm --device /dev/ttyACM0 -v $HOME/claude_pwr:/w --entrypoint
+esptool zephyr-moritz:4.5.0 --chip esp32s3 -p /dev/ttyACM0 -b 921600
+--after no-reset write-flash 0x20000 /w/<image>.signed.bin`. Software
+cannot cut VBUS on labsc21 (`usb1-port7/disable` drops only the data
+link), so every current measurement still needs the USB unplugged or a
+VBUS-cut cable.
+
+**Next, in this order:**
+1. **Wake time** (31.9 s now; see the table in "Step 0"):
+   - `NET_DHCPV4_INITIAL_DELAY_MAX=2`, or reuse the lease across sleep;
+   - keep the LLSS server address across sleep (RTC RAM) so the wake
+     skips DNS, and separately find why the first DNS query after DHCP
+     always times out (server 0 gets no answer in 5 s; ARP suspected);
+   - find why every boot refreshes the token (11.4 s DNS retry + TLS +
+     token);
+   - the 4 s from reset to WiFi start (MCUboot signature check? PSRAM,
+     display, settings).
+2. **No flash on wake** (item 1 below): skip the boot screen's full
+   refresh on a timer or button wake and keep the panel image.
+3. Wake sources (ext1 on GPIO 4–8 with the MCP23017 interrupt armed),
+   resume state in RTC RAM, then the sleep decision in battery-idle mode.
+4. With USB unplugged: deep-sleep current of the board, charge per wake,
+   then the delayed bench tests (cutoff, ESR brownout, simulated
+   discharge, E0 vs 160 MHz, real cell).
+
+**Open, not chased:** the AP rejects the first authentication after any
+reset without a deauth (reason 202, costs one 2 s retry on a power cut);
+the SNTP "Failed to create UDP socket 2" loop seen once; one first frame
+fetch that timed out (-116) once; the gauge % uses the wrong capacity;
+`charge-term-current-microamp` is not set in the DT (terminates at about
+96 mA).

@@ -1,0 +1,11 @@
+# t0 1796851721.401
+   0.200 I: Starting bootloader
+   0.201 I: Primary image: magic=good, swap_type=0x2, copy_done=0x1, image_ok=0x1
+   0.201 I: Secondary image: magic=unset, swap_type=0x1, copy_done=0x3, image_ok=0x3
+   0.201 I: Boot source: none
+   0.201 I: Image index: 0, Swap type: none
+   0.201 I: Bootloader chainload address offset: 0x20000
+   0.201 I: Image version: v0.3.2
+   0.201 I: Jumping to the first image slot
+   0.201 I: br_image_off = 0x20000
+   0.201 I: ih_hdr_size = 0x20

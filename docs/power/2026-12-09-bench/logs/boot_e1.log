@@ -1,0 +1,61 @@
+# t0 1796852113.546
+   0.200 I: Starting bootloader
+   0.200 I: Primary image: magic=good, swap_type=0x2, copy_done=0x1, image_ok=0x1
+   0.200 I: Secondary image: magic=unset, swap_type=0x1, copy_done=0x3, image_ok=0x3
+   0.200 I: Boot source: none
+   0.200 I: Image index: 0, Swap type: none
+   0.200 I: Bootloader chainload address offset: 0x20000
+   0.200 I: Image version: v0.3.2
+   0.200 I: Jumping to the first image slot
+   0.200 I: br_image_off = 0x20000
+   0.200 I: ih_hdr_size = 0x20
+   0.200 
+   0.200 [00:00:00.102,000] <err> gpio_mcp230xx: i2c_write failed!
+   0.200 [00:00:00.102,000] <err> gpio_mcp23xxx: Failed to enable mirrored IRQ pins: -14
+   0.200 [00:00:00.136,000] <err> gpio_keys: mcp23017@20 device not ready
+   0.200 [00:00:00.137,000] <inf> esp32_aes: ESP32 AES hardware accelerator initialized
+   0.401 *** Booting Zephyr OS build v4.4.0-2951-gfbfc5f19636d ***
+   0.401 [00:00:00.151,000] <inf> fs_nvs: 8 Sectors of 4096 bytes
+   0.401 [00:00:00.151,000] <inf> fs_nvs: alloc wra: 4, f70
+   0.401 [00:00:00.151,000] <inf> fs_nvs: data wra: 4, dec
+   0.401 [00:00:00.196,000] <inf> shell_telnet: Telnet shell backend initialized
+   0.401 [00:00:00.196,000] <inf> sys_wdt: system watchdog supervisor up (DRY-RUN, no reset, check 5000 ms)
+   0.401 [00:00:00.242,000] <inf> llss_storage: LLSS storage loaded from NVS. device_id=dev_b3fa62b2e213
+   0.401 [00:00:00.242,000] <inf> llss: Stored device_id: dev_b3fa62b2e213
+   0.401 [00:00:00.283,000] <inf> llss_ota: Firmware 0.3.2 (confirmed)
+   0.401 [00:00:00.284,000] <inf> llss: Hardware ID: 9c139ea73328
+   0.401 [00:00:00.284,000] <inf> llss_client: LLSS client ready: host=eink.tutu.eng.br port=443 base=/api
+   0.401 [00:00:00.284,000] <inf> sys_wdt: watchdog ch 0 = 'llss' (timeout 60000 ms)
+   0.401 [00:00:00.284,000] <inf> sys_wdt: watchdog ch 1 = 'shtc3' (timeout 30000 ms)
+   0.401 [00:00:00.284,000] <inf> shtc3: SHTC3 backend ready
+   0.401 [00:00:00.284,000] <inf> sys_wdt: watchdog ch 2 = 'display' (timeout 30000 ms)
+   0.401 [00:00:00.285,000] <inf> ntp_sync: Restored CLOCK_REALTIME from RTC: 2026-12-09 21:35:13 UTC
+   0.401 [00:00:00.285,000] <inf> sys_wdt: watchdog ch 3 = 'idle-sentinel' (timeout 30000 ms)
+   0.401 [00:00:00.289,000] <inf> shtc3: SHTC3: temperature=28.54 C humidity=52.74 %
+   0.401 [00:00:00.290,000] <inf> power: External power (battery present, 100%, 4164 mV)
+   2.607 [00:00:01.696,000] <inf> main: === LLSS e-Ink Client v0.3.2 ===
+   5.617 [00:00:04.054,000] <inf> wifi_prov: Stored creds SSID=labsc, trying STA...
+   5.617 [00:00:04.054,000] <inf> llss: WiFi connecting: labsc
+   6.620 [00:00:05.528,000] <wrn> wifi_prov: WiFi connection failed: 1
+   6.620 [00:00:05.528,000] <inf> wifi_prov: Waiting for first IP (v4 or v6) up to 25 s...
+  31.298 [00:00:30.284,000] <wrn> llss: LLSS stuck waiting: have=0x00000024  WIFI_READY=0  TIME_VALID=1
+  31.298 [00:00:30.528,000] <wrn> wifi_prov: No IP after 25 s — aborting
+  31.298 [00:00:30.528,000] <wrn> wifi_prov: STA failed at boot — retrying; setup AP after 900 s without WiFi
+  31.298 [00:00:30.528,000] <wrn> wifi_prov: WiFi not fully up — retrying labsc in 2 s
+  33.504 [00:00:32.529,000] <inf> llss: WiFi connecting: labsc
+  33.504 [00:00:32.608,000] <inf> wifi_prov: Got IPv6 (SLAAC): 2801:82:c004:103:9e13:9eff:fea7:3328
+  36.312 [00:00:35.742,000] <inf> net_dhcpv4: Received: 103.0.2.5
+  36.312 [00:00:35.742,000] <inf> wifi_prov: Got IPv4: 103.0.2.5
+  36.312 [00:00:35.743,000] <inf> wifi_prov: WiFi STA connected: labsc
+  36.312 [00:00:35.743,000] <inf> wifi_prov: Waiting for first IP (v4 or v6) up to 25 s...
+  36.312 [00:00:35.743,000] <inf> wifi_prov: Got v4+v6 — waiting up to 5 s for the other family
+  36.312 [00:00:35.743,000] <inf> wifi_prov: DNS server [0]: 200.134.25.49 (source: DHCP)
+  36.316 [00:00:35.743,000] <inf> wifi_prov: DNS server [1]: 8.8.8.8 (source: DHCP)
+  36.316 [00:00:35.743,000] <inf> llss: WiFi connected: 103.0.2.5 / 2801:82:c004:103:9e13:9eff:fea7:3328
+  36.316 [00:00:35.748,000] <inf> wifi_prov: WiFi reconnected to labsc
+  36.316 [00:00:36.264,000] <inf> ntp_sync: NTP synced: 2026-12-09 21:35:49 UTC
+  41.734 [00:00:40.747,000] <err> llss_client: DNS resolve eink.tutu.eng.br: no results
+  47.953 [00:00:46.390,000] <inf> llss: Token refreshed — polling
+  47.953 [00:00:47.493,000] <inf> display: Displaying frame (48000 bytes, partial)
+  50.762 [00:00:50.116,000] <inf> display: Displaying frame (48000 bytes, partial)
+  61.194 [00:01:00.293,000] <inf> shtc3: SHTC3: temperature=28.57 C humidity=53.52 %

@@ -1,0 +1,5 @@
+/* Power test E2: automatic light sleep (CONFIG_PM) needs the RTC timer as wakeup source */
+&rtc_timer {
+	status = "okay";
+	wakeup-source;
+};

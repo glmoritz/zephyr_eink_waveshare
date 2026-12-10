@@ -1,0 +1,868 @@
+1796848884.991 # telnet connected
+1796848887.784 # VSET 4.2
+1796848892.877 > power
+1796848892.965 source:   AXP2101
+1796848892.966 usb:      no
+1796848892.966 charging: no
+1796848892.966 battery:  present, 83%, 3999 mV
+1796848892.966 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796848892.966 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796848892.966 wifi ps:  max modem
+1796848892.966 age:      19678 ms
+1796848923.008 > power
+1796848923.366 ~$
+1796848923.388 source:   AXP2101
+1796848923.388 usb:      no
+1796848923.388 charging: no
+1796848923.388 battery:  present, 83%, 4200 mV
+1796848923.388 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796848923.388 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796848923.388 wifi ps:  max modem
+1796848923.388 age:      20090 ms
+1796848930.218 [01:20:00.485,000] <inf> shtc3: SHTC3: temperature=26.50 C humidity=58.58 %
+1796848953.138 > power
+1796848953.469 ~$
+1796848953.475 source:   AXP2101
+1796848953.475 usb:      no
+1796848953.475 charging: no
+1796848953.475 battery:  present, 83%, 4198 mV
+1796848953.475 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796848953.475 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796848953.475 wifi ps:  max modem
+1796848953.475 age:      20195 ms
+1796848964.265 [01:20:34.535,000] <inf> power: Battery 84%, 4198 mV
+1796848978.008 # VSET 4.1
+1796848983.097 > power
+1796848983.250 ~$
+1796848983.265 source:   AXP2101
+1796848983.265 usb:      no
+1796848983.265 charging: no
+1796848983.266 battery:  present, 84%, 4198 mV
+1796848983.266 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796848983.266 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796848983.266 wifi ps:  max modem
+1796848983.266 age:      19994 ms
+1796848990.218 [01:21:00.488,000] <inf> shtc3: SHTC3: temperature=26.37 C humidity=58.63 %
+1796849013.213 > power
+1796849013.360 ~$
+1796849013.368 source:   AXP2101
+1796849013.368 usb:      no
+1796849013.368 charging: no
+1796849013.368 battery:  present, 84%, 4098 mV
+1796849013.368 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849013.368 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849013.368 wifi ps:  max modem
+1796849013.368 age:      20101 ms
+1796849024.252 [01:21:34.535,000] <inf> power: Battery 85%, 4098 mV
+1796849029.766 [01:21:40.044,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796849029.866 [01:21:40.408,000] <inf> llss: On battery, idle: next poll in 300 s
+1796849029.992 [01:21:40.729,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=35 wave=410 post=17 cpy=4 wr_us=8020
+1796849030.071 [01:21:40.729,000] <inf> display: BTNTRACE flush lvgl=209 panel=466 ctx=2
+1796849043.334 > power
+1796849043.461 ~$
+1796849043.480 source:   AXP2101
+1796849043.480 usb:      no
+1796849043.480 charging: no
+1796849043.480 battery:  present, 85%, 4098 mV
+1796849043.480 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849043.480 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849043.480 wifi ps:  max modem
+1796849043.480 age:      20206 ms
+1796849050.233 [01:22:00.491,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=58.62 %
+1796849068.205 # VSET 4.0
+1796849073.300 > power
+1796849073.582 ~$
+1796849073.599 source:   AXP2101
+1796849073.599 usb:      no
+1796849073.599 charging: no
+1796849073.599 battery:  present, 85%, 4098 mV
+1796849073.599 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849073.599 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849073.599 wifi ps:  max modem
+1796849073.599 age:      20313 ms
+1796849103.418 > power
+1796849103.674 ~$
+1796849103.683 source:   AXP2101
+1796849103.683 usb:      no
+1796849103.683 charging: no
+1796849103.683 battery:  present, 85%, 3996 mV
+1796849103.683 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849103.683 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849103.683 wifi ps:  max modem
+1796849103.683 age:      20417 ms
+1796849110.222 [01:23:00.494,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=58.63 %
+1796849133.532 > power
+1796849133.776 ~$
+1796849133.783 source:   AXP2101
+1796849133.783 usb:      no
+1796849133.783 charging: no
+1796849133.783 battery:  present, 85%, 3996 mV
+1796849133.783 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849133.783 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849133.783 wifi ps:  max modem
+1796849133.783 age:      20525 ms
+1796849158.398 # VSET 3.9
+1796849163.488 > power
+1796849163.583 ~$
+1796849163.602 source:   AXP2101
+1796849163.602 usb:      no
+1796849163.602 charging: no
+1796849163.602 battery:  present, 85%, 3990 mV
+1796849163.602 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849163.602 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849163.602 wifi ps:  max modem
+1796849163.602 age:      20321 ms
+1796849170.234 [01:24:00.497,000] <inf> shtc3: SHTC3: temperature=26.37 C humidity=58.65 %
+1796849193.609 > power
+1796849193.695 ~$
+1796849193.703 source:   AXP2101
+1796849193.703 usb:      no
+1796849193.703 charging: no
+1796849193.703 battery:  present, 85%, 3898 mV
+1796849193.703 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849193.703 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849193.703 wifi ps:  max modem
+1796849193.703 age:      20427 ms
+1796849223.730 > power
+1796849223.787 ~$
+1796849223.807 source:   AXP2101
+1796849223.807 usb:      no
+1796849223.807 charging: no
+1796849223.807 battery:  present, 85%, 3899 mV
+1796849223.807 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849223.807 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849223.807 wifi ps:  max modem
+1796849223.807 age:      20535 ms
+1796849230.237 [01:25:00.499,000] <inf> shtc3: SHTC3: temperature=26.50 C humidity=58.74 %
+1796849248.597 # VSET 3.8
+1796849253.686 > power
+1796849253.915 ~$
+1796849253.926 source:   AXP2101
+1796849253.926 usb:      no
+1796849253.926 charging: no
+1796849253.926 battery:  present, 85%, 3897 mV
+1796849253.926 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849253.926 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849253.926 wifi ps:  max modem
+1796849253.926 age:      20639 ms
+1796849283.810 > power
+1796849284.009 ~$
+1796849284.014 source:   AXP2101
+1796849284.014 usb:      no
+1796849284.014 charging: no
+1796849284.014 battery:  present, 85%, 3799 mV
+1796849284.014 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849284.014 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849284.014 wifi ps:  max modem
+1796849284.014 age:      20747 ms
+1796849290.245 [01:26:00.502,000] <inf> shtc3: SHTC3: temperature=26.28 C humidity=58.70 %
+1796849294.253 [01:26:04.535,000] <inf> power: Battery 84%, 3798 mV
+1796849313.927 > power
+1796849314.115 ~$
+1796849314.134 source:   AXP2101
+1796849314.134 usb:      no
+1796849314.134 charging: no
+1796849314.134 battery:  present, 84%, 3798 mV
+1796849314.134 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849314.134 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849314.134 wifi ps:  max modem
+1796849314.134 age:      20855 ms
+1796849324.268 [01:26:34.535,000] <inf> power: Battery 83%, 3795 mV
+1796849331.195 [01:26:41.461,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796849331.309 [01:26:41.574,000] <inf> llss: On battery, idle: next poll in 300 s
+1796849331.398 [01:26:42.174,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=35 wave=408 post=17 cpy=3 wr_us=8124
+1796849331.513 [01:26:42.174,000] <inf> display: BTNTRACE flush lvgl=238 panel=465 ctx=2
+1796849338.795 # VSET 3.7
+1796849343.885 > power
+1796849344.211 ~$
+1796849344.216 source:   AXP2101
+1796849344.216 usb:      no
+1796849344.216 charging: no
+1796849344.216 battery:  present, 83%, 3795 mV
+1796849344.216 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849344.216 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849344.216 wifi ps:  max modem
+1796849344.216 age:      20953 ms
+1796849350.251 [01:27:00.505,000] <inf> shtc3: SHTC3: temperature=26.32 C humidity=58.81 %
+1796849374.011 > power
+1796849374.336 ~$
+1796849374.344 source:   AXP2101
+1796849374.344 usb:      no
+1796849374.344 charging: no
+1796849374.344 battery:  present, 83%, 3696 mV
+1796849374.345 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849374.345 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849374.345 wifi ps:  max modem
+1796849374.345 age:      21069 ms
+1796849384.264 [01:27:34.535,000] <inf> power: Battery 82%, 3697 mV
+1796849404.122 > power
+1796849404.430 ~$
+1796849404.437 source:   AXP2101
+1796849404.437 usb:      no
+1796849404.437 charging: no
+1796849404.437 battery:  present, 82%, 3697 mV
+1796849404.437 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849404.437 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849404.437 wifi ps:  max modem
+1796849404.437 age:      21166 ms
+1796849410.274 [01:28:00.508,000] <inf> shtc3: SHTC3: temperature=26.19 C humidity=58.81 %
+1796849414.254 [01:28:04.535,000] <inf> power: Battery 81%, 3697 mV
+1796849428.985 # VSET 3.65
+1796849434.081 > power
+1796849434.235 ~$
+1796849434.242 source:   AXP2101
+1796849434.242 usb:      no
+1796849434.242 charging: no
+1796849434.242 battery:  present, 81%, 3697 mV
+1796849434.242 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849434.242 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849434.242 wifi ps:  max modem
+1796849434.242 age:      20965 ms
+1796849444.256 [01:28:34.535,000] <inf> power: Battery 80%, 3646 mV
+1796849464.194 > power
+1796849464.342 ~$
+1796849464.348 source:   AXP2101
+1796849464.348 usb:      no
+1796849464.348 charging: no
+1796849464.348 battery:  present, 80%, 3646 mV
+1796849464.348 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849464.348 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849464.348 wifi ps:  max modem
+1796849464.348 age:      21077 ms
+1796849470.241 [01:29:00.511,000] <inf> shtc3: SHTC3: temperature=26.34 C humidity=58.97 %
+1796849474.260 [01:29:04.535,000] <inf> power: Battery 79%, 3647 mV
+1796849494.316 > power
+1796849494.448 ~$
+1796849494.454 source:   AXP2101
+1796849494.454 usb:      no
+1796849494.454 charging: no
+1796849494.454 battery:  present, 79%, 3647 mV
+1796849494.454 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849494.454 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849494.454 wifi ps:  max modem
+1796849494.454 age:      21177 ms
+1796849504.263 [01:29:34.535,000] <inf> power: Battery 78%, 3647 mV
+1796849519.183 # VSET 3.6
+1796849524.275 > power
+1796849524.546 ~$
+1796849524.554 source:   AXP2101
+1796849524.554 usb:      no
+1796849524.554 charging: no
+1796849524.554 battery:  present, 78%, 3647 mV
+1796849524.554 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849524.554 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849524.554 wifi ps:  max modem
+1796849524.554 age:      21285 ms
+1796849530.248 [01:30:00.514,000] <inf> shtc3: SHTC3: temperature=26.18 C humidity=59.00 %
+1796849534.257 [01:30:04.535,000] <inf> power: Battery 77%, 3597 mV
+1796849554.402 > power
+1796849554.659 ~$
+1796849554.669 source:   AXP2101
+1796849554.669 usb:      no
+1796849554.669 charging: no
+1796849554.669 battery:  present, 77%, 3597 mV
+1796849554.669 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849554.669 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849554.669 wifi ps:  max modem
+1796849554.669 age:      21398 ms
+1796849564.258 [01:30:34.535,000] <inf> power: Battery 76%, 3598 mV
+1796849584.525 > power
+1796849584.749 ~$
+1796849584.765 source:   AXP2101
+1796849584.765 usb:      no
+1796849584.765 charging: no
+1796849584.765 battery:  present, 76%, 3598 mV
+1796849584.765 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849584.765 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849584.765 wifi ps:  max modem
+1796849584.765 age:      21498 ms
+1796849590.266 [01:31:00.517,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=58.96 %
+1796849594.283 [01:31:04.535,000] <inf> power: Battery 75%, 3597 mV
+1796849609.403 # VSET 3.55
+1796849614.497 > power
+1796849614.573 ~$
+1796849614.585 source:   AXP2101
+1796849614.585 usb:      no
+1796849614.585 charging: no
+1796849614.585 battery:  present, 75%, 3597 mV
+1796849614.585 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849614.585 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849614.585 wifi ps:  max modem
+1796849614.585 age:      21291 ms
+1796849624.265 [01:31:34.535,000] <inf> power: Battery 74%, 3543 mV
+1796849632.719 [01:31:42.977,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796849632.816 [01:31:43.341,000] <inf> llss: On battery, idle: next poll in 300 s
+1796849632.923 [01:31:43.672,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=34 wave=413 post=17 cpy=4 wr_us=8018
+1796849633.023 [01:31:43.672,000] <inf> display: BTNTRACE flush lvgl=219 panel=468 ctx=2
+1796849644.621 > power
+1796849644.669 ~$
+1796849644.684 source:   AXP2101
+1796849644.684 usb:      no
+1796849644.684 charging: no
+1796849644.684 battery:  present, 74%, 3543 mV
+1796849644.684 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796849644.684 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849644.684 wifi ps:  max modem
+1796849644.684 age:      21400 ms
+1796849650.282 [01:32:00.520,000] <inf> shtc3: SHTC3: temperature=26.35 C humidity=58.90 %
+1796849654.277 [01:32:04.535,000] <inf> power: Notice: Bateria fraca (73%). Conecte o carregador.
+1796849654.417 [01:32:04.535,000] <wrn> power: Battery low SET (73%, 3539 mV)
+1796849654.499 [01:32:04.535,000] <inf> power: Battery 73%, 3539 mV
+1796849654.595 [01:32:05.216,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=34 wave=408 post=17 cpy=4 wr_us=8072
+1796849654.680 [01:32:05.216,000] <inf> display: BTNTRACE flush lvgl=217 panel=463 ctx=1
+1796849657.326 [01:32:07.531,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=35 wave=408 post=17 cpy=4 wr_us=838
+1796849657.359 [01:32:07.531,000] <inf> display: BTNTRACE flush lvgl=32 panel=464 ctx=1
+1796849674.738 > power
+1796849675.089 ~$
+1796849675.125 source:   AXP2101
+1796849675.125 usb:      no
+1796849675.125 charging: no
+1796849675.125 battery:  present, 73%, 3539 mV
+1796849675.125 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849675.125 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849675.125 wifi ps:  max modem
+1796849675.125 age:      21811 ms
+1796849684.281 [01:32:34.535,000] <inf> power: Battery 72%, 3547 mV
+1796849699.611 # VSET 3.5
+1796849704.702 > power
+1796849704.897 ~$
+1796849704.904 source:   AXP2101
+1796849704.904 usb:      no
+1796849704.904 charging: no
+1796849704.904 battery:  present, 72%, 3547 mV
+1796849704.904 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849704.904 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849704.904 wifi ps:  max modem
+1796849704.904 age:      21618 ms
+1796849710.310 [01:33:00.523,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=58.96 %
+1796849714.282 [01:33:04.535,000] <inf> power: Battery 71%, 3496 mV
+1796849734.827 > power
+1796849735.016 ~$
+1796849735.027 source:   AXP2101
+1796849735.027 usb:      no
+1796849735.027 charging: no
+1796849735.027 battery:  present, 71%, 3496 mV
+1796849735.027 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849735.027 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849735.027 wifi ps:  max modem
+1796849735.027 age:      21721 ms
+1796849744.265 [01:33:34.535,000] <inf> power: Battery 70%, 3498 mV
+1796849764.944 > power
+1796849765.092 ~$
+1796849765.098 source:   AXP2101
+1796849765.098 usb:      no
+1796849765.098 charging: no
+1796849765.098 battery:  present, 70%, 3498 mV
+1796849765.098 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849765.098 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849765.098 wifi ps:  max modem
+1796849765.098 age:      21827 ms
+1796849770.261 [01:34:00.526,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=58.90 %
+1796849774.257 [01:34:04.535,000] <inf> power: Battery 69%, 3497 mV
+1796849789.814 # VSET 3.45
+1796849794.904 > power
+1796849795.193 ~$
+1796849795.201 source:   AXP2101
+1796849795.201 usb:      no
+1796849795.201 charging: no
+1796849795.201 battery:  present, 69%, 3497 mV
+1796849795.201 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849795.201 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849795.201 wifi ps:  max modem
+1796849795.201 age:      21930 ms
+1796849804.259 [01:34:34.535,000] <inf> power: Battery 68%, 3447 mV
+1796849825.031 > power
+1796849825.313 ~$
+1796849825.320 source:   AXP2101
+1796849825.320 usb:      no
+1796849825.320 charging: no
+1796849825.320 battery:  present, 68%, 3447 mV
+1796849825.320 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849825.320 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849825.320 wifi ps:  max modem
+1796849825.320 age:      22037 ms
+1796849830.281 [01:35:00.529,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=59.60 %
+1796849834.264 [01:35:04.535,000] <inf> power: Battery 66%, 3447 mV
+1796849855.150 > power
+1796849855.397 ~$
+1796849855.405 source:   AXP2101
+1796849855.405 usb:      no
+1796849855.405 charging: no
+1796849855.405 battery:  present, 66%, 3447 mV
+1796849855.405 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849855.405 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849855.405 wifi ps:  max modem
+1796849855.405 age:      22140 ms
+1796849864.266 [01:35:34.535,000] <inf> power: Battery 65%, 3446 mV
+1796849880.022 # VSET 3.4
+1796849885.116 > power
+1796849885.190 ~$
+1796849885.200 source:   AXP2101
+1796849885.200 usb:      no
+1796849885.200 charging: no
+1796849885.200 battery:  present, 65%, 3446 mV
+1796849885.200 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849885.200 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849885.200 wifi ps:  max modem
+1796849885.200 age:      21937 ms
+1796849890.262 [01:36:00.532,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=60.19 %
+1796849894.264 [01:36:04.535,000] <inf> power: Battery 64%, 3397 mV
+1796849915.242 > power
+1796849915.298 ~$
+1796849915.313 source:   AXP2101
+1796849915.314 usb:      no
+1796849915.314 charging: no
+1796849915.314 battery:  present, 64%, 3397 mV
+1796849915.314 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796849915.314 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796849915.314 wifi ps:  max modem
+1796849915.314 age:      22044 ms
+1796849924.268 [01:36:34.535,000] <inf> power: Power mode: battery-critical
+1796849924.443 [01:36:34.535,000] <wrn> power: Battery CRITICAL SET (63%, 3397 mV)
+1796849924.478 [01:36:34.535,000] <inf> power: Battery 63%, 3397 mV
+1796849926.374 [01:36:36.631,000] <inf> display: BTNTRACE flush lvgl=104 panel=1991 ctx=0
+1796849933.161 [01:36:43.427,000] <wrn> llss: Battery critical: LLSS paused until external power
+1796849945.369 > power
+1796849945.406 ~$
+1796849945.425 source:   AXP2101
+1796849945.425 usb:      no
+1796849945.425 charging: no
+1796849945.425 battery:  present, 63%, 3397 mV
+1796849945.425 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796849945.425 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796849945.425 wifi ps:  max modem
+1796849945.425 age:      22152 ms
+1796849950.271 [01:37:00.535,000] <inf> shtc3: SHTC3: temperature=26.30 C humidity=59.75 %
+1796849954.267 [01:37:04.535,000] <inf> power: Battery 61%, 3396 mV
+1796849970.251 # VSET 3.35
+1796849975.343 > power
+1796849975.562 ~$
+1796849975.589 source:   AXP2101
+1796849975.589 usb:      no
+1796849975.589 charging: no
+1796849975.589 battery:  present, 61%, 3396 mV
+1796849975.589 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796849975.589 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796849975.589 wifi ps:  max modem
+1796849975.589 age:      22262 ms
+1796849984.258 [01:37:34.535,000] <inf> power: Battery 60%, 3345 mV
+1796850005.476 > power
+1796850005.649 ~$
+1796850005.717 source:   AXP2101
+1796850005.717 usb:      no
+1796850005.717 charging: no
+1796850005.717 battery:  present, 60%, 3345 mV
+1796850005.717 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850005.717 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850005.717 wifi ps:  max modem
+1796850005.717 age:      22364 ms
+1796850010.302 [01:38:00.538,000] <inf> shtc3: SHTC3: temperature=26.09 C humidity=59.82 %
+1796850014.259 [01:38:04.535,000] <inf> power: Battery 59%, 3345 mV
+1796850035.600 > power
+1796850035.725 ~$
+1796850035.732 source:   AXP2101
+1796850035.732 usb:      no
+1796850035.732 charging: no
+1796850035.732 battery:  present, 59%, 3345 mV
+1796850035.732 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850035.732 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850035.732 wifi ps:  max modem
+1796850035.732 age:      22470 ms
+1796850044.260 [01:38:34.535,000] <inf> power: Battery 57%, 3345 mV
+1796850060.479 # VSET 3.3
+1796850065.572 > power
+1796850065.831 ~$
+1796850065.837 source:   AXP2101
+1796850065.837 usb:      no
+1796850065.837 charging: no
+1796850065.837 battery:  present, 57%, 3345 mV
+1796850065.837 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850065.837 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850065.837 wifi ps:  max modem
+1796850065.837 age:      22576 ms
+1796850070.282 [01:39:00.541,000] <inf> shtc3: SHTC3: temperature=26.31 C humidity=59.56 %
+1796850074.260 [01:39:04.535,000] <inf> power: Battery 56%, 3296 mV
+1796850095.697 > power
+1796850095.939 ~$
+1796850095.949 source:   AXP2101
+1796850095.949 usb:      no
+1796850095.949 charging: no
+1796850095.949 battery:  present, 56%, 3296 mV
+1796850095.949 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850095.949 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850095.949 wifi ps:  max modem
+1796850095.949 age:      22683 ms
+1796850104.264 [01:39:34.535,000] <inf> power: Battery 54%, 3296 mV
+1796850125.827 > power
+1796850126.051 ~$
+1796850126.058 source:   AXP2101
+1796850126.058 usb:      no
+1796850126.058 charging: no
+1796850126.058 battery:  present, 54%, 3296 mV
+1796850126.058 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850126.058 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850126.058 wifi ps:  max modem
+1796850126.058 age:      22789 ms
+1796850130.288 [01:40:00.544,000] <inf> shtc3: SHTC3: temperature=26.25 C humidity=59.55 %
+1796850134.261 [01:40:04.535,000] <inf> power: Battery 53%, 3296 mV
+1796850150.695 # VSET 3.35
+1796850155.788 > power
+1796850155.853 ~$
+1796850155.862 source:   AXP2101
+1796850155.862 usb:      no
+1796850155.862 charging: no
+1796850155.862 battery:  present, 53%, 3296 mV
+1796850155.862 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850155.862 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850155.862 wifi ps:  max modem
+1796850155.862 age:      22588 ms
+1796850164.277 [01:40:34.535,000] <inf> power: Battery 51%, 3346 mV
+1796850185.924 > power
+1796850186.255 ~$
+1796850186.263 source:   AXP2101
+1796850186.263 usb:      no
+1796850186.263 charging: no
+1796850186.263 battery:  present, 51%, 3346 mV
+1796850186.263 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850186.263 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850186.263 wifi ps:  max modem
+1796850186.263 age:      22995 ms
+1796850190.281 [01:41:00.547,000] <inf> shtc3: SHTC3: temperature=26.34 C humidity=59.50 %
+1796850194.260 [01:41:04.535,000] <inf> power: Battery 50%, 3345 mV
+1796850216.052 > power
+1796850216.365 ~$
+1796850216.370 source:   AXP2101
+1796850216.370 usb:      no
+1796850216.370 charging: no
+1796850216.370 battery:  present, 50%, 3345 mV
+1796850216.370 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850216.370 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850216.370 wifi ps:  max modem
+1796850216.370 age:      23105 ms
+1796850224.260 [01:41:34.535,000] <inf> power: Battery 49%, 3347 mV
+1796850240.931 # VSET 3.4
+1796850246.026 > power
+1796850246.166 ~$
+1796850246.171 source:   AXP2101
+1796850246.171 usb:      no
+1796850246.171 charging: no
+1796850246.171 battery:  present, 49%, 3347 mV
+1796850246.171 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850246.171 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850246.171 wifi ps:  max modem
+1796850246.171 age:      22905 ms
+1796850250.282 [01:42:00.550,000] <inf> shtc3: SHTC3: temperature=26.09 C humidity=59.51 %
+1796850254.263 [01:42:04.535,000] <inf> power: Battery 47%, 3388 mV
+1796850276.151 > power
+1796850276.271 ~$
+1796850276.276 source:   AXP2101
+1796850276.276 usb:      no
+1796850276.276 charging: no
+1796850276.276 battery:  present, 47%, 3388 mV
+1796850276.276 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850276.276 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850276.276 wifi ps:  max modem
+1796850276.276 age:      23010 ms
+1796850284.261 [01:42:34.535,000] <inf> power: Battery 46%, 3395 mV
+1796850306.281 > power
+1796850306.378 ~$
+1796850306.383 source:   AXP2101
+1796850306.383 usb:      no
+1796850306.383 charging: no
+1796850306.383 battery:  present, 46%, 3395 mV
+1796850306.383 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850306.383 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850306.383 wifi ps:  max modem
+1796850306.383 age:      23118 ms
+1796850310.289 [01:43:00.552,000] <inf> shtc3: SHTC3: temperature=26.25 C humidity=59.51 %
+1796850314.262 [01:43:04.535,000] <inf> power: Battery 45%, 3383 mV
+1796850331.162 # VSET 3.45
+1796850336.256 > power
+1796850336.484 ~$
+1796850336.489 source:   AXP2101
+1796850336.489 usb:      no
+1796850336.489 charging: no
+1796850336.489 battery:  present, 45%, 3383 mV
+1796850336.489 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850336.489 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850336.489 wifi ps:  max modem
+1796850336.489 age:      23222 ms
+1796850344.267 [01:43:34.535,000] <inf> power: Battery 44%, 3441 mV
+1796850366.385 > power
+1796850366.587 ~$
+1796850366.594 source:   AXP2101
+1796850366.594 usb:      no
+1796850366.594 charging: no
+1796850366.594 battery:  present, 44%, 3441 mV
+1796850366.594 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850366.594 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850366.594 wifi ps:  max modem
+1796850366.594 age:      23328 ms
+1796850370.290 [01:44:00.555,000] <inf> shtc3: SHTC3: temperature=26.18 C humidity=59.60 %
+1796850374.263 [01:44:04.535,000] <inf> power: Battery 43%, 3445 mV
+1796850396.518 > power
+1796850396.697 ~$
+1796850396.711 source:   AXP2101
+1796850396.711 usb:      no
+1796850396.711 charging: no
+1796850396.711 battery:  present, 43%, 3445 mV
+1796850396.711 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850396.711 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850396.711 wifi ps:  max modem
+1796850396.711 age:      23433 ms
+1796850404.265 [01:44:34.535,000] <inf> power: Battery 42%, 3445 mV
+1796850421.395 # VSET 3.5
+1796850426.487 > power
+1796850426.798 ~$
+1796850426.809 source:   AXP2101
+1796850426.810 usb:      no
+1796850426.810 charging: no
+1796850426.810 battery:  present, 42%, 3445 mV
+1796850426.810 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=1
+1796850426.810 mode:     battery-critical (poll 300 s when the server asks 5 s)
+1796850426.810 wifi ps:  max modem
+1796850426.810 age:      23539 ms
+1796850430.294 [01:45:00.558,000] <inf> shtc3: SHTC3: temperature=26.32 C humidity=59.52 %
+1796850434.267 [01:45:04.535,000] <inf> power: Power mode: battery-idle
+1796850434.384 [01:45:04.535,000] <wrn> power: Battery CRITICAL cleared (41%, 3495 mV)
+1796850434.478 [01:45:04.535,000] <inf> power: Battery 41%, 3495 mV
+1796850436.324 [01:45:06.590,000] <inf> display: BTNTRACE flush lvgl=63 panel=1991 ctx=0
+1796850438.651 [01:45:08.438,000] <inf> llss: Battery no longer critical: LLSS resumes
+1796850438.753 [01:45:09.667,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796850438.854 [01:45:09.978,000] <inf> llss: On battery, idle: next poll in 300 s
+1796850440.084 [01:45:10.349,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=34 wave=409 post=18 cpy=3 wr_us=19875
+1796850440.187 [01:45:10.350,000] <inf> display: BTNTRACE flush lvgl=210 panel=465 ctx=2
+1796850456.623 > power
+1796850456.911 ~$
+1796850456.925 source:   AXP2101
+1796850456.925 usb:      no
+1796850456.925 charging: no
+1796850456.925 battery:  present, 41%, 3495 mV
+1796850456.925 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850456.925 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850456.925 wifi ps:  max modem
+1796850456.925 age:      23646 ms
+1796850486.754 > power
+1796850487.019 ~$
+1796850487.066 source:   AXP2101
+1796850487.066 usb:      no
+1796850487.066 charging: no
+1796850487.066 battery:  present, 41%, 3496 mV
+1796850487.066 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850487.066 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850487.066 wifi ps:  max modem
+1796850487.066 age:      23752 ms
+1796850490.297 [01:46:00.561,000] <inf> shtc3: SHTC3: temperature=26.18 C humidity=59.33 %
+1796850494.280 [01:46:04.535,000] <inf> power: Battery 40%, 3497 mV
+1796850511.622 # VSET 3.55
+1796850516.714 > power
+1796850516.812 ~$
+1796850516.820 source:   AXP2101
+1796850516.820 usb:      no
+1796850516.820 charging: no
+1796850516.820 battery:  present, 40%, 3497 mV
+1796850516.821 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850516.821 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850516.821 wifi ps:  max modem
+1796850516.821 age:      23547 ms
+1796850524.278 [01:46:34.535,000] <inf> power: Battery 39%, 3543 mV
+1796850546.846 > power
+1796850546.916 ~$
+1796850546.921 source:   AXP2101
+1796850546.921 usb:      no
+1796850546.921 charging: no
+1796850546.921 battery:  present, 39%, 3543 mV
+1796850546.921 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850546.921 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850546.921 wifi ps:  max modem
+1796850546.921 age:      23652 ms
+1796850550.299 [01:47:00.564,000] <inf> shtc3: SHTC3: temperature=26.19 C humidity=59.52 %
+1796850554.277 [01:47:04.535,000] <inf> power: Battery 38%, 3546 mV
+1796850576.972 > power
+1796850577.018 ~$
+1796850577.023 source:   AXP2101
+1796850577.023 usb:      no
+1796850577.023 charging: no
+1796850577.023 battery:  present, 38%, 3546 mV
+1796850577.023 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850577.023 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850577.023 wifi ps:  max modem
+1796850577.023 age:      23758 ms
+1796850601.851 # VSET 3.6
+1796850606.949 > power
+1796850607.127 ~$
+1796850607.132 source:   AXP2101
+1796850607.132 usb:      no
+1796850607.132 charging: no
+1796850607.132 battery:  present, 38%, 3543 mV
+1796850607.132 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850607.132 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850607.132 wifi ps:  max modem
+1796850607.132 age:      23864 ms
+1796850610.302 [01:48:00.567,000] <inf> shtc3: SHTC3: temperature=26.28 C humidity=59.53 %
+1796850614.267 [01:48:04.535,000] <inf> power: Battery 37%, 3596 mV
+1796850637.104 > power
+1796850637.234 ~$
+1796850637.239 source:   AXP2101
+1796850637.239 usb:      no
+1796850637.239 charging: no
+1796850637.239 battery:  present, 37%, 3596 mV
+1796850637.239 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850637.239 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850637.239 wifi ps:  max modem
+1796850637.239 age:      23969 ms
+1796850667.250 > power
+1796850667.338 ~$
+1796850667.345 source:   AXP2101
+1796850667.345 usb:      no
+1796850667.345 charging: no
+1796850667.345 battery:  present, 37%, 3597 mV
+1796850667.345 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850667.345 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850667.345 wifi ps:  max modem
+1796850667.345 age:      24074 ms
+1796850670.308 [01:49:00.570,000] <inf> shtc3: SHTC3: temperature=26.30 C humidity=59.44 %
+1796850674.270 [01:49:04.535,000] <inf> power: Battery 36%, 3599 mV
+1796850691.942 # VSET 3.65
+1796850697.036 > power
+1796850697.136 ~$
+1796850697.143 source:   AXP2101
+1796850697.143 usb:      no
+1796850697.143 charging: no
+1796850697.143 battery:  present, 36%, 3599 mV
+1796850697.143 flags:    EXT_POWER=0 CHARGING=0 LOW=1 CRITICAL=0
+1796850697.143 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850697.143 wifi ps:  max modem
+1796850697.143 age:      23872 ms
+1796850704.273 [01:49:34.536,000] <wrn> power: Battery low cleared (36%, 3633 mV)
+1796850727.181 > power
+1796850727.242 ~$
+1796850727.249 source:   AXP2101
+1796850727.249 usb:      no
+1796850727.249 charging: no
+1796850727.249 battery:  present, 36%, 3633 mV
+1796850727.249 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796850727.249 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850727.249 wifi ps:  max modem
+1796850727.249 age:      23981 ms
+1796850730.311 [01:50:00.573,000] <inf> shtc3: SHTC3: temperature=26.53 C humidity=59.63 %
+1796850740.763 [01:50:11.028,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796850740.878 [01:50:11.419,000] <inf> llss: On battery, idle: next poll in 300 s
+1796850740.964 [01:50:11.713,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=34 wave=412 post=18 cpy=4 wr_us=8021
+1796850741.073 [01:50:11.713,000] <inf> display: BTNTRACE flush lvgl=209 panel=468 ctx=2
+1796850757.336 > power
+1796850757.663 ~$
+1796850757.677 source:   AXP2101
+1796850757.677 usb:      no
+1796850757.677 charging: no
+1796850757.677 battery:  present, 36%, 3633 mV
+1796850757.677 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796850757.677 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850757.677 wifi ps:  max modem
+1796850757.677 age:      24391 ms
+1796850764.265 [01:50:34.535,000] <inf> power: Battery 35%, 3643 mV
+1796850782.039 # VSET 3.7
+1796850787.135 > power
+1796850787.454 ~$
+1796850787.462 source:   AXP2101
+1796850787.462 usb:      no
+1796850787.462 charging: no
+1796850787.462 battery:  present, 35%, 3643 mV
+1796850787.462 flags:    EXT_POWER=0 CHARGING=0 LOW=0 CRITICAL=0
+1796850787.462 mode:     battery-idle (poll 300 s when the server asks 5 s)
+1796850787.462 wifi ps:  max modem
+1796850787.462 age:      24194 ms
+1796850790.320 [01:51:00.576,000] <inf> shtc3: SHTC3: temperature=26.39 C humidity=60.85 %
+1796850794.270 [01:51:04.536,000] <inf> power: WiFi power save: default
+1796850794.372 [01:51:04.536,000] <inf> power: Power mode: mains
+1796850794.479 [01:51:04.536,000] <inf> power: External power (battery present, 35%, 3766 mV)
+1796850794.577 [01:51:04.536,000] <inf> power: Charging started
+1796850817.290 > power
+1796850817.358 ~$
+1796850817.364 source:   AXP2101
+1796850817.364 usb:      yes
+1796850817.364 charging: yes
+1796850817.364 battery:  present, 35%, 3766 mV
+1796850817.364 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850817.364 mode:     mains (poll 5 s when the server asks 5 s)
+1796850817.364 wifi ps:  min modem
+1796850817.364 age:      24096 ms
+1796850847.443 > power
+1796850847.566 ~$
+1796850847.572 source:   AXP2101
+1796850847.572 usb:      yes
+1796850847.572 charging: yes
+1796850847.572 battery:  present, 35%, 3773 mV
+1796850847.572 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850847.572 mode:     mains (poll 5 s when the server asks 5 s)
+1796850847.572 wifi ps:  min modem
+1796850847.572 age:      24304 ms
+1796850850.320 [01:52:00.579,000] <inf> shtc3: SHTC3: temperature=26.43 C humidity=59.33 %
+1796850872.131 # VSET 3.8
+1796850877.230 > power
+1796850877.258 ~$
+1796850877.269 source:   AXP2101
+1796850877.269 usb:      yes
+1796850877.269 charging: yes
+1796850877.269 battery:  present, 35%, 3772 mV
+1796850877.269 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850877.269 mode:     mains (poll 5 s when the server asks 5 s)
+1796850877.269 wifi ps:  min modem
+1796850877.269 age:      23996 ms
+1796850907.379 > power
+1796850907.469 ~$
+1796850907.474 source:   AXP2101
+1796850907.474 usb:      yes
+1796850907.474 charging: yes
+1796850907.475 battery:  present, 35%, 3871 mV
+1796850907.475 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850907.475 mode:     mains (poll 5 s when the server asks 5 s)
+1796850907.475 wifi ps:  min modem
+1796850907.475 age:      24205 ms
+1796850910.336 [01:53:00.582,000] <inf> shtc3: SHTC3: temperature=26.92 C humidity=59.41 %
+1796850937.529 > power
+1796850937.575 ~$
+1796850937.584 source:   AXP2101
+1796850937.584 usb:      yes
+1796850937.584 charging: yes
+1796850937.584 battery:  present, 35%, 3866 mV
+1796850937.584 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850937.584 mode:     mains (poll 5 s when the server asks 5 s)
+1796850937.584 wifi ps:  min modem
+1796850937.584 age:      24310 ms
+1796850962.217 # VSET 4.0
+1796850967.312 > power
+1796850967.370 ~$
+1796850967.376 source:   AXP2101
+1796850967.376 usb:      yes
+1796850967.376 charging: yes
+1796850967.376 battery:  present, 35%, 3874 mV
+1796850967.376 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850967.376 mode:     mains (poll 5 s when the server asks 5 s)
+1796850967.376 wifi ps:  min modem
+1796850967.376 age:      24107 ms
+1796850970.336 [01:54:00.585,000] <inf> shtc3: SHTC3: temperature=26.62 C humidity=59.04 %
+1796850997.466 > power
+1796850997.587 ~$
+1796850997.593 source:   AXP2101
+1796850997.593 usb:      yes
+1796850997.593 charging: yes
+1796850997.593 battery:  present, 35%, 4077 mV
+1796850997.593 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796850997.593 mode:     mains (poll 5 s when the server asks 5 s)
+1796850997.593 wifi ps:  min modem
+1796850997.593 age:      24318 ms
+1796851027.622 > power
+1796851027.695 ~$
+1796851027.709 source:   AXP2101
+1796851027.709 usb:      yes
+1796851027.709 charging: yes
+1796851027.709 battery:  present, 36%, 4074 mV
+1796851027.709 flags:    EXT_POWER=1 CHARGING=1 LOW=0 CRITICAL=0
+1796851027.709 mode:     mains (poll 5 s when the server asks 5 s)
+1796851027.709 wifi ps:  min modem
+1796851027.709 age:      24425 ms
+1796851030.347 [01:55:00.588,000] <inf> shtc3: SHTC3: temperature=26.57 C humidity=58.39 %
+1796851042.151 [01:55:12.401,000] <inf> display: Displaying frame (48000 bytes, partial)
+1796851042.238 [01:55:13.096,000] <inf> custom_ssd16xx_800x480: BTNTRACE epd partial pre=35 wave=409 post=19 cpy=3 wr_us=9604
+1796851042.345 [01:55:13.096,000] <inf> display: BTNTRACE flush lvgl=221 panel=466 ctx=2

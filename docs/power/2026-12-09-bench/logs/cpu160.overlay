@@ -1,0 +1,4 @@
+/* Power test E1: CPU at 160 MHz (Zephyr ESP glue maps 96/120/160/240 only) */
+&cpu0 {
+	clock-frequency = <160000000>;
+};

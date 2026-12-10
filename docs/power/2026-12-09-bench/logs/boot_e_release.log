@@ -1,0 +1,73 @@
+# t0 1796851165.268
+   0.200 I: Starting bootloader
+   0.200 I: Primary image: magic=good, swap_type=0x2, copy_done=0x1, image_ok=0x1
+   0.200 I: Secondary image: magic=unset, swap_type=0x1, copy_done=0x3, image_ok=0x3
+   0.200 I: Boot source: none
+   0.200 I: Image index: 0, Swap type: none
+   0.200 I: Bootloader chainload address offset: 0x20000
+   0.200 I: Image version: v0.3.2
+   0.200 I: Jumping to the first image slot
+   0.200 I: br_image_off = 0x20000
+   0.200 I: ih_hdr_size = 0x20
+   0.200 
+   0.200 [00:00:00.102,000] <err> gpio_mcp230xx: i2c_write failed!
+   0.200 [00:00:00.102,000] <err> gpio_mcp23xxx: Failed to enable mirrored IRQ pins: -14
+   0.200 [00:00:00.136,000] <err> gpio_keys: mcp23017@20 device not ready
+   0.200 [00:00:00.136,000] <inf> esp32_aes: ESP32 AES hardware accelerator initialized
+   0.200 *** Booting Zephyr OS build v4.4.0-2951-gfbfc5f19636d ***
+   0.200 [00:00:00.151,000] <inf> fs_nvs: 8 Sectors of 4096 bytes
+   0.200 [00:00:00.151,000] <inf> fs_nvs: alloc wra: 4, fa0
+   0.200 [00:00:00.151,000] <inf> fs_nvs: data wra: 4, 9b4
+   0.200 [00:00:00.183,000] <inf> shell_telnet: Telnet shell backend initialized
+   0.201 [00:00:00.184,000] <inf> sys_wdt: system watchdog supervisor up (DRY-RUN, no reset, check 5000 ms)
+   0.201 [00:00:00.216,000] <inf> llss_storage: LLSS storage loaded from NVS. device_id=dev_b3fa62b2e213
+   0.201 [00:00:00.216,000] <inf> llss: Stored device_id: dev_b3fa62b2e213
+   0.201 [00:00:00.244,000] <inf> llss_ota: Firmware 0.3.2 (confirmed)
+   0.201 [00:00:00.244,000] <inf> llss: Hardware ID: 9c139ea73328
+   0.201 [00:00:00.244,000] <inf> llss_client: LLSS client ready: host=eink.tutu.eng.br port=443 base=/api
+   0.201 [00:00:00.245,000] <inf> sys_wdt: watchdog ch 0 = 'llss' (timeout 60000 ms)
+   0.201 [00:00:00.245,000] <inf> sys_wdt: watchdog ch 1 = 'shtc3' (timeout 30000 ms)
+   0.201 [00:00:00.245,000] <inf> shtc3: SHTC3 backend ready
+   0.201 [00:00:00.245,000] <inf> sys_wdt: watchdog ch 2 = 'display' (timeout 30000 ms)
+   0.201 [00:00:00.246,000] <inf> ntp_sync: Restored CLOCK_REALTIME from RTC: 2026-12-09 21:19:25 UTC
+   0.201 [00:00:00.246,000] <inf> sys_wdt: watchdog ch 3 = 'idle-sentinel' (timeout 30000 ms)
+   0.201 [00:00:00.250,000] <inf> shtc3: SHTC3: temperature=26.82 C humidity=57.82 %
+   0.201 [00:00:00.251,000] <inf> power: External power (battery present, 29%, 3893 mV)
+   2.608 [00:00:01.684,000] <inf> main: === LLSS e-Ink Client v0.3.2 ===
+   5.016 [00:00:03.949,000] <inf> wifi_prov: Stored creds SSID=labsc, trying STA...
+   5.016 [00:00:03.949,000] <inf> llss: WiFi connecting: labsc
+   5.016 [00:00:05.091,000] <wrn> wifi_prov: WiFi connection failed: 1
+   5.016 [00:00:05.091,000] <inf> wifi_prov: Waiting for first IP (v4 or v6) up to 25 s...
+  31.067 [00:00:30.091,000] <wrn> wifi_prov: No IP after 25 s — aborting
+  31.067 [00:00:30.091,000] <wrn> wifi_prov: STA failed at boot — retrying; setup AP after 900 s without WiFi
+  31.067 [00:00:30.091,000] <wrn> wifi_prov: WiFi not fully up — retrying labsc in 2 s
+  31.067 [00:00:30.245,000] <wrn> llss: LLSS stuck waiting: have=0x00000124  WIFI_READY=0  TIME_VALID=1
+  33.070 [00:00:32.091,000] <inf> llss: WiFi connecting: labsc
+  33.070 [00:00:32.179,000] <inf> wifi_prov: Got IPv6 (SLAAC): 2801:82:c004:103:9e13:9eff:fea7:3328
+  37.676 [00:00:37.219,000] <inf> net_dhcpv4: Received: 103.0.2.5
+  37.676 [00:00:37.219,000] <inf> wifi_prov: Got IPv4: 103.0.2.5
+  37.676 [00:00:37.219,000] <inf> wifi_prov: WiFi STA connected: labsc
+  37.676 [00:00:37.219,000] <inf> wifi_prov: Waiting for first IP (v4 or v6) up to 25 s...
+  37.676 [00:00:37.219,000] <inf> wifi_prov: Got v4+v6 — waiting up to 5 s for the other family
+  37.876 [00:00:37.219,000] <inf> wifi_prov: DNS server [0]: 200.134.25.49 (source: DHCP)
+  37.876 [00:00:37.219,000] <inf> wifi_prov: DNS server [1]: 8.8.8.8 (source: DHCP)
+  37.876 [00:00:37.220,000] <inf> llss: WiFi connected: 103.0.2.5 / 2801:82:c004:103:9e13:9eff:fea7:3328
+  37.876 [00:00:37.224,000] <inf> wifi_prov: WiFi reconnected to labsc
+  43.285 [00:00:42.223,000] <err> llss_client: DNS resolve eink.tutu.eng.br: no results
+  43.285 [00:00:42.337,000] <wrn> ntp_sync: NTP DNS resolve 'pool.ntp.org' failed: -118
+  54.308 [00:00:53.350,000] <wrn> ntp_sync: NTP DNS resolve 'pool.ntp.org' failed: -118
+  54.308 [00:00:53.697,000] <inf> llss: Token refreshed — polling
+  55.511 [00:00:54.458,000] <inf> display: Displaying frame (48000 bytes, partial)
+  59.724 [00:00:58.709,000] <err> net_sntp: Failed to create UDP socket 2
+  59.724 [00:00:58.709,000] <wrn> ntp_sync: NTP query failed: -2
+  61.328 [00:01:00.252,000] <inf> shtc3: SHTC3: temperature=27.30 C humidity=57.02 %
+  69.750 [00:01:08.720,000] <err> net_sntp: Failed to create UDP socket 2
+  69.750 [00:01:08.720,000] <wrn> ntp_sync: NTP query failed: -2
+  74.761 [00:01:13.776,000] <err> net_sntp: Failed to create UDP socket 2
+  74.761 [00:01:13.776,000] <wrn> ntp_sync: NTP query failed: -2
+  79.777 [00:01:18.826,000] <err> net_sntp: Failed to create UDP socket 2
+  79.777 [00:01:18.826,000] <wrn> ntp_sync: NTP query failed: -2
+  84.993 [00:01:23.894,000] <err> net_sntp: Failed to create UDP socket 2
+  84.993 [00:01:23.894,000] <wrn> ntp_sync: NTP query failed: -2
+  90.009 [00:01:28.957,000] <err> net_sntp: Failed to create UDP socket 2
+  90.009 [00:01:28.957,000] <wrn> ntp_sync: NTP query failed: -2
