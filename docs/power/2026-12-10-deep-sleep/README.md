@@ -115,8 +115,11 @@ An 800 mAh battery-simulator discharge of the 1-minute cycle.
   0.15 Ω).
 - **Driver:** it starts when the kit reports `usb: no`. It sends the kit back
   to sleep after each frame and checks every sleep on the measured current.
-- **Logs:** the NGM201 every 10 s in `batsim/wk1.csv`, the driver's steps in
-  `batsim/wk1.events`.
+- **Logs:** `batsim/wk1.csv` and `batsim/wk1.events`. The CSV has one row per
+  10 s window with the NGM201's gapless statistics for that window
+  (average, min and max current, average power), the running energy total,
+  and the simulated SoC, Voc and capacity. The `.events` file has the
+  driver's steps.
 - **Estimate to check:**
   - 2.40 + 0.212 × 60 = 15.1 mA on average;
   - about 53 h to empty, so on Saturday evening;

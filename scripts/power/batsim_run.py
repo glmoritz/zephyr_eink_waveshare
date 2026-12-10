@@ -3,8 +3,9 @@
 
   batsim_run.py TAG SLEEP_S END_ISO     e.g.  batsim_run.py wk1 290 2026-12-14T09:00
 
-Output, next to the script in ./batsim/: TAG.csv (NGM201 every 10 s: V, I,
-SoC, Voc, capacity left, status) and TAG.events (one line per driver step).
+Output, next to the script in ./batsim/: TAG.csv (NGM201 every 10 s: the
+gapless statistics of the window: avg/min/max current, avg power, energy;
+plus SoC, Voc, capacity left, status) and TAG.events (one line per driver step).
 
 The firmware does not yet go back to sleep on its own after a frame, so this
 driver does it: after each timer wake it waits for "Displaying frame" over
@@ -52,16 +53,31 @@ def q(c):
 
 
 def logger():
+    """Every 10 s: the instrument's statistics over the window just ended
+    (avg/min/max current, avg power, count of readings at ~10/s, each the
+    average of 50 000 samples, so gapless), then reset them for the next
+    window. e_wh is the energy counter since the start of the run (64 ms
+    integration; MEAS:STAT:RES does not clear it on fw 04.009, despite the
+    manual). Plus the simulator's state."""
     new = not os.path.exists(os.path.join(out, tag + ".csv"))
     f = open(os.path.join(out, tag + ".csv"), "a", buffering=1)
     w = csv.writer(f)
     if new:
-        w.writerow(["t", "v", "i", "soc", "voc", "cap_ah", "status"])
+        w.writerow(["t", "v", "i_avg", "i_min", "i_max", "p_avg", "n", "e_wh_total",
+                    "soc", "voc", "cap_ah", "status"])
+    q("MEAS:ENER:STAT 1;*OPC?")
+    q("MEAS:ENER:RES;*OPC?")
+    q("MEAS:STAT:RES;*OPC?")
     while time.time() < t_end:
-        w.writerow([f"{time.time():.1f}", q("MEAS:VOLT?"), q("MEAS:CURR?"),
-                    q("BATT:SIM:SOC?"), q("BATT:SIM:VOC?"), q("BATT:SIM:CAP?"),
-                    q("BATT:STAT?")])
         time.sleep(10)
+        stat = q("MEAS:CURR:STAT?").split(",")
+        row = [f"{time.time():.1f}", q("MEAS:VOLT?")]
+        row += (stat + ["nan"] * 3)[:3]
+        row += [q("MEAS:POW:AVG?"), q("MEAS:STAT:COUN?"), q("MEAS:ENER?")]
+        q("MEAS:STAT:RES;*OPC?")
+        row += [q("BATT:SIM:SOC?"), q("BATT:SIM:VOC?"), q("BATT:SIM:CAP?"),
+                q("BATT:STAT?")]
+        w.writerow(row)
 
 
 def current():
