@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Long battery-simulator run of the deep-sleep cycle (runs on the bench host).
+
+  batsim_run.py TAG SLEEP_S END_ISO     e.g.  batsim_run.py wk1 290 2026-12-14T09:00
+
+Output, next to the script in ./batsim/: TAG.csv (NGM201 every 10 s: V, I,
+SoC, Voc, capacity left, status) and TAG.events (one line per driver step).
+
+The firmware does not yet go back to sleep on its own after a frame, so this
+driver does it: after each timer wake it waits for "Displaying frame" over
+telnet (20 s at most), sends `power sleep SLEEP_S`, and checks on the NGM201
+current that the kit really went to sleep (< 15 mA within 8 s). A command
+lost in the telnet shell (POWER.md, "Open") is sent again on a new session.
+The run ends at END_ISO, or when the simulated cell is empty and the kit has
+been silent for 30 min. Start it with nohup; it survives the SSH session.
+
+The battery simulator must already run (BATT:SIM 1, capacity, SoC) and USB
+must be unplugged: with USB in, the kit charges the simulated cell. The
+driver waits until the kit reports usb: no, then sets SoC 100 %.
+"""
+import csv, datetime, os, socket, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ngmcap
+
+tag, slp, end_iso = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+t_end = datetime.datetime.fromisoformat(end_iso).timestamp()
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "batsim")
+os.makedirs(out, exist_ok=True)
+evf = open(os.path.join(out, tag + ".events"), "a", buffering=1)
+lock = threading.Lock()
+ngm = None
+
+
+def ev(s):
+    evf.write(f"{datetime.datetime.now().isoformat(timespec='seconds')} {s}\n")
+
+
+def q(c):
+    """One NGM201 query; reconnects after an error (the instrument may drop us)."""
+    global ngm
+    with lock:
+        for _ in range(3):
+            try:
+                if ngm is None:
+                    ngm = ngmcap.Ngm()
+                return ngm.q(c)
+            except Exception as e:
+                ev(f"ngm error {type(e).__name__}: {e}")
+                ngm = None
+                time.sleep(2)
+    return "nan"
+
+
+def logger():
+    new = not os.path.exists(os.path.join(out, tag + ".csv"))
+    f = open(os.path.join(out, tag + ".csv"), "a", buffering=1)
+    w = csv.writer(f)
+    if new:
+        w.writerow(["t", "v", "i", "soc", "voc", "cap_ah", "status"])
+    while time.time() < t_end:
+        w.writerow([f"{time.time():.1f}", q("MEAS:VOLT?"), q("MEAS:CURR?"),
+                    q("BATT:SIM:SOC?"), q("BATT:SIM:VOC?"), q("BATT:SIM:CAP?"),
+                    q("BATT:STAT?")])
+        time.sleep(10)
+
+
+def current():
+    try:
+        return float(q("MEAS:CURR?"))
+    except ValueError:
+        return float("nan")
+
+
+def connect(deadline):
+    while time.time() < deadline:
+        try:
+            s = socket.create_connection(ngmcap.KIT, timeout=2)
+            s.settimeout(0.5)
+            return s
+        except OSError:
+            time.sleep(1)
+    return None
+
+
+def wait_frame(s, secs):
+    buf, t = b"", time.time() + secs
+    while time.time() < t:
+        try:
+            d = s.recv(4096)
+        except socket.timeout:
+            continue
+        except OSError:
+            return False
+        if not d:
+            return False
+        buf += d
+        if b"Displaying frame" in buf:
+            return True
+    return False
+
+
+def send_sleep(s):
+    """Send `power sleep` until the current shows the kit asleep."""
+    for attempt in range(6):
+        if s is None:
+            s = connect(time.time() + 20)
+            if s is None:
+                return "no telnet"
+        try:
+            s.sendall(f"power sleep {slp}\r\n".encode())
+        except OSError:
+            pass
+        t = time.time() + 8
+        while time.time() < t:
+            if current() < 0.015:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+                return f"asleep (try {attempt})"
+            time.sleep(0.5)
+        ev(f"  sleep command lost (try {attempt}); new session")
+        try:
+            s.close()
+        except OSError:
+            pass
+        s = None
+    return "did not sleep after 6 tries"
+
+
+# USB must be out: with it in, the kit runs from VBUS and charges the
+# simulated cell. Charging current is not a reliable sign (a full cell draws
+# none), so ask the kit: `power` prints "usb: yes|no". Start after two "no".
+
+
+def kit_usb():
+    k = connect(time.time() + 20)
+    if k is None:
+        return None
+    try:
+        k.sendall(b"power\r\n")
+        buf, t = b"", time.time() + 4
+        while time.time() < t:
+            try:
+                buf += k.recv(4096)
+            except socket.timeout:
+                pass
+    except OSError:
+        return None
+    finally:
+        k.close()
+    txt = buf.decode(errors="replace")
+    return None if "usb:" not in txt else ("usb:      no" not in txt)
+
+
+ev("waiting for USB to be unplugged (kit's `power` must say usb: no twice)")
+nos = 0
+while time.time() < t_end and nos < 2:
+    u = kit_usb()
+    nos = nos + 1 if u is False else 0
+    time.sleep(10)
+ev(f"USB out; BATT:SIM:SOC 100 -> {q('BATT:SIM:SOC 100;*OPC?')}")
+threading.Thread(target=logger, daemon=True).start()
+ev(f"start: tag {tag}, sleep {slp} s, end {end_iso}; SoC {q('BATT:SIM:SOC?')} "
+   f"cap {q('BATT:SIM:CAP:LIM?')} Ah, sim {q('BATT:SIM?')}")
+cycle, silent_since = 0, None
+s = connect(time.time() + 60)
+while time.time() < t_end:
+    if s is None:
+        silent_since = silent_since or time.time()
+        soc = q("BATT:SIM:SOC?")
+        ev(f"cycle {cycle}: kit not reachable (SoC {soc})")
+        try:
+            empty = float(soc) <= 0.5
+        except ValueError:
+            empty = False
+        if empty and time.time() - silent_since > 1800:
+            ev("cell empty and kit silent for 30 min: stop")
+            break
+        s = connect(time.time() + 60)
+        continue
+    silent_since = None
+    seen = wait_frame(s, 20)
+    r = send_sleep(s)
+    ev(f"cycle {cycle}: frame {'seen' if seen else 'not seen in 20 s'}, {r}, "
+       f"SoC {q('BATT:SIM:SOC?')} %, Voc {q('BATT:SIM:VOC?')} V")
+    cycle += 1
+    if not r.startswith("asleep"):
+        s = connect(time.time() + 60)
+        continue
+    time.sleep(max(1, slp - 5))
+    s = connect(time.time() + 90)
+ev("end")

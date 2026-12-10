@@ -105,3 +105,23 @@ board side, not in firmware.
     first, and no disconnect was logged.
   - It affects only the bench harness. The field firmware will call the
     sleep itself.
+
+## Weekend run (started 2026-12-10)
+
+An 800 mAh battery-simulator discharge of the 1-minute cycle.
+- **Setup:** `scripts/power/batsim_run.py wk1 50 2026-12-14T09:00` on
+  labsc21 (`~/claude_pwr`), with the NGM201 at `BATT:SIM 1`,
+  `CAP:LIM 0.8`, SoC 100 % and the Li-ion model (4.2 V full, 3.3 V empty,
+  0.15 Ω).
+- **Driver:** it starts when the kit reports `usb: no`. It sends the kit back
+  to sleep after each frame and checks every sleep on the measured current.
+- **Logs:** the NGM201 every 10 s in `batsim/wk1.csv`, the driver's steps in
+  `batsim/wk1.events`.
+- **Estimate to check:**
+  - 2.40 + 0.212 × 60 = 15.1 mA on average;
+  - about 53 h to empty, so on Saturday evening;
+  - plus the awake time the driver adds (telnet, at most 20 s per wake when
+    the frame line is missed).
+- **Gotcha:** turning the simulator on (`BATT:SIM 1`) switched the output off
+  and reloaded the model's capacity and SoC. Set `CAP:LIM` and `SOC` after
+  enabling it, then `OUTP 1`.
