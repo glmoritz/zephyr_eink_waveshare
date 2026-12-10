@@ -12,7 +12,7 @@ events, so about 18 h on 800 mAh. Cold boot 46–58 s, 25 s of it a
 wifi_prov wait after a rejected first association (fixed the same day:
 25.6 s). Thresholds and charging verified. Details:
 [power/2026-12-09-bench](power/2026-12-09-bench/README.md).
-**Where the work stopped: see "Where we stopped" at the end.**
+**Where the work stopped: see "Where we stopped (2026-12-10)" at the end.**
 
 Battery: **1S Li-ion/LiPo, 800 mAh.** Target: **3 days** on battery
 (a default, to be tuned once the board is measured).
@@ -194,7 +194,7 @@ Verified on Kit2 (on USB):
 
 Work items, roughly in risk order:
 
-1. **Display across a reboot without a flash.** At boot the SSD1677 driver
+1. **Display across a reboot without a flash.** (Done 2026-12-10: panel suspend + retention, see "Where we stopped".) At boot the SSD1677 driver
    initialises the panel. A wake must not clear the screen, and a partial
    refresh needs the previous image in the controller's RAM. Either keep
    the controller in deep-sleep mode 1 (RAM retained) and skip the clear,
@@ -291,7 +291,80 @@ Still open:
 3. On critical: deep sleep until USB appears, checked every 30 min?
    Proposed: yes.
 
-## Where we stopped (2026-12-09)
+## Where we stopped (2026-12-10)
+
+**Done** (bench report: [power/2026-12-10-deep-sleep](power/2026-12-10-deep-sleep/README.md)):
+- **Zephyr 4.6.0-dev `41dcb539e`** (image `4.6.0-dev-41dcb539-r2`). It
+  carries the upstream ARP fix (baca7b1) behind the "first DNS query always
+  times out" seen on 2026-12-09. Board port: `SOC_ESP32S3`, the GPIO46 reset
+  pin as `gpio1` pin 14, the display API's `pixel_format_t`,
+  `SPI_OP_MODE_CONTROLLER`, the new SPIRAM and mbedTLS symbols.
+- **No flash on wake** (work item 1):
+  - `deep_sleep_enter()` suspends the panel with device PM;
+  - the SSD1677 driver keeps its refresh state in a `zephyr,retention`
+    area;
+  - the wake logs "EPD resumed: N partials since full, glass kept" and
+    skips the boot splash, so the first frame is a partial;
+  - checked on the glass.
+- **DHCP lease kept across deep sleep** (`modules/wifi_prov/lease_cache.c`,
+  `lease_plan.c`, ztest `tests/lease_plan`):
+  - the lease sits in a `zephyr,retention` area;
+  - its bind time is stored as raw ESP RTC counter ticks, because the RC
+    slow clock's calibration moves about 0.8 % per boot;
+  - on wake, `net_dhcpv4_set_reboot_hint()` asks for the same address
+    (INIT-REBOOT, no start delay);
+  - IPv4 is up about 3.0 s after the wake.
+- **wifi_prov waits for DAD.** CONNECTED is held while the only global IPv6
+  address is still tentative. Before, the fast IPv4 made the client connect
+  during DAD. Zephyr's TCP then took `::` as the source, answered every
+  SYN-ACK with a RST and timed out after 10 s (4 of 5 wakes). Found with
+  gdb. Backstop in the image:
+  `zephyr-patches/zephyr_tcp_connect_no_src_addr.patch`.
+- **Wake timeline now:**
+  - server reached 3.6–4.8 s after the wake;
+  - frame on the glass at 8–9 s;
+  - **0.212 mAh per wake** (was 31.9 s and an estimated 0.5–0.9 mAh).
+- **Sleep current: 2.40 mA**, set by the board, not the ESP32. On 800 mAh:
+  - a wake every 5 min: **6.7 days**;
+  - every 15 min: 10.3 days.
+
+**Kit2 state:**
+- **Location and firmware:** on labsc21, running this commit (Debug +
+  `debug.conf`).
+- **Power:** the NGM201 (103.0.2.7) in **CV mode at 4.07 V, 1 A range**.
+  The battery simulator is off. It was simulating a 60 mAh cell at 86 %.
+- **USB:** plugged in. With USB in, the kit charges into the NGM201 (about
+  −290 mA), so current measurements need USB unplugged.
+- **Flashing:** see the 2026-12-09 command below.
+
+**Next, in this order:**
+1. **The sleep decision in firmware** (battery-idle mode): after the frame,
+   go back to sleep. Today the bench harness (`scripts/power/cycles.py`)
+   sends `power sleep` over telnet instead.
+2. **Retain more across sleep**, with `zephyr,retention` like the lease:
+   - the last frame id (each wake now redraws the current frame once);
+   - the TLS session and `llss_storage`'s server address cache (the wake
+     still resolves DNS and runs a full TLS handshake);
+   - the 30-minute floor for full refreshes.
+3. **Wake sources:** ext1 on GPIO 4–8, with the MCP23017 interrupt armed.
+   Kit2 has no button board yet: "mcp23017@20 device not ready" at every
+   boot.
+4. **The 2.4 mA sleep floor** (board): find which part draws it.
+5. **A watchdog for MCUboot** in field builds.
+6. **Delayed bench tests:** cutoff, ESR brownout, simulated discharge, real
+   cell.
+
+**Open:**
+- `power sleep` sent over telnet right after a frame is sometimes lost
+  before it reaches the shell (bench report, "Open").
+- From 2026-12-09:
+  - the AP rejects the first authentication after a reset without a deauth;
+  - the SNTP "Failed to create UDP socket 2" loop, seen once;
+  - one frame fetch timed out (-116) once;
+  - the gauge % uses the wrong capacity;
+  - `charge-term-current-microamp` is not set in the DT.
+
+### Where we stopped (2026-12-09), kept for the record
 
 **Done and committed:**
 - Phases 1–3 (monitor, warnings, awake modes), measured on the NGM201:
