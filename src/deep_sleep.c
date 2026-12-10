@@ -25,6 +25,7 @@
 #include <zephyr/sys/poweroff.h>
 
 #include <esp_sleep.h>
+#include <driver/gpio.h>
 
 #include "display_thread.h"
 
@@ -62,6 +63,22 @@ static int deep_sleep_log_wake(void)
 
 SYS_INIT(deep_sleep_log_wake, APPLICATION, 99);
 
+/* Pads whose level must survive deep sleep, where an unheld digital pad
+ * floats: the speaker amplifier's CTRL (board DT amp_ctrl_hog, driven low
+ * from boot). The hold outlives the wake, which is fine: the pad stays low. */
+#define AMP_CTRL_HOG DT_NODELABEL(amp_ctrl_hog)
+
+static void hold_sleep_pads(void)
+{
+#if DT_NODE_EXISTS(AMP_CTRL_HOG)
+	const uint32_t pad = DT_PROP_BY_IDX(AMP_CTRL_HOG, gpios, 0) +
+			     (DT_SAME_NODE(DT_PARENT(AMP_CTRL_HOG), DT_NODELABEL(gpio1)) ? 32U : 0U);
+
+	(void)gpio_hold_en((gpio_num_t)pad);
+	gpio_deep_sleep_hold_en();
+#endif
+}
+
 int deep_sleep_enter(uint32_t seconds)
 {
 	struct net_if *sta = net_if_get_wifi_sta();
@@ -89,6 +106,8 @@ int deep_sleep_enter(uint32_t seconds)
 		LOG_WRN("Panel suspend: %d (the wake will refresh fully)", err);
 	}
 #endif
+
+	hold_sleep_pads();
 
 	LOG_INF("Deep sleep for %u s", seconds);
 	LOG_PANIC();

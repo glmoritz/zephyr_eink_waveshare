@@ -115,8 +115,11 @@ do that (all 0x00 only erases, all 0xFF only overlaps), so the controller's
 RED RAM held a real image, older than the glass. The firmware now fetches
 the frame on the glass again after a wake and writes RED itself (POWER.md,
 "No flash on wake"). Run `wk2` restarted at 17:18 from 100 % with that
-firmware; each wake now carries one more 48 KB fetch. The description below
-applies to both runs.
+firmware; each wake now carries one more 48 KB fetch. Run `wk2` (38 cycles) gave
+2.35 mA in the fully asleep 10 s windows and 16.9 mA on average; it was
+stopped for the firmware that switches the unused rails off (sleep floor
+2.40 → 1.43 mA on the 10 mA range, POWER.md). Run `wk3` started at 18:06
+with it. The description below applies to all runs.
 
 An 800 mAh battery-simulator discharge of the 1-minute cycle.
 - **Setup:** `scripts/power/batsim_run.py wk2 50 2026-12-14T09:00` on

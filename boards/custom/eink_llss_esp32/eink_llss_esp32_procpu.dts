@@ -63,6 +63,7 @@
 			height = <480>;
 			busy-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
 			retention = <&epd_retention>;
+			vci-supply = <&aldo3_reg>;
 		};
 	};
 };
@@ -84,6 +85,16 @@
 
 &gpio1 {
 	status = "okay";
+
+	/* GPIO39 = CTRL of the NS4150B speaker amplifier (U9, via R23 0R; the
+	 * pull-up R74 is not fitted). Audio is unused: keep the amplifier in
+	 * shutdown from boot. src/deep_sleep.c holds the pad low through deep
+	 * sleep, where an unheld pad floats. */
+	amp_ctrl_hog: amp-ctrl-hog {
+		gpio-hog;
+		gpios = <7 GPIO_ACTIVE_HIGH>;
+		output-low;
+	};
 };
 
 &i2c0 {
@@ -101,25 +112,38 @@
 			compatible = "x-powers,axp2101-regulator";
 			status = "okay";
 
+			/* Waveshare ESP32-S3-ePaper-3.97 schematic: DCDC1 is
+			 * VCC3V3 (the whole board), ALDO3 switches the panel
+			 * supply (Q3/Q2), ALDO1 and ALDO2 feed audio (R74 is
+			 * not fitted; ES8311 AVDD and the MEMS mic). Nothing
+			 * else is connected. Everything but DCDC1 starts off:
+			 * deep sleep draws only what is needed. */
 			dcdc1_reg: dcdc1 {
 				regulator-boot-on;
+				regulator-always-on;
 				status = "okay";
 			};
 
-			aldo1_reg: aldo1 {
-				regulator-boot-on;
-				status = "okay";
-			};
-
-			aldo2_reg: aldo2 {
-				regulator-boot-on;
-				status = "okay";
-			};
-
+			/* Owned by the panel driver (epd0 vci-supply): on
+			 * before the panel init, off while it is suspended.
+			 * The init's 10 ms reset pulse covers the power-up. */
 			aldo3_reg: aldo3 {
-				regulator-boot-on;
+				regulator-boot-off;
 				status = "okay";
 			};
+
+			aldo1_reg: aldo1 { regulator-boot-off; status = "okay"; };
+			aldo2_reg: aldo2 { regulator-boot-off; status = "okay"; };
+			aldo4_reg: aldo4 { regulator-boot-off; status = "okay"; };
+			bldo1_reg: bldo1 { regulator-boot-off; status = "okay"; };
+			bldo2_reg: bldo2 { regulator-boot-off; status = "okay"; };
+			dldo1_reg: dldo1 { regulator-boot-off; status = "okay"; };
+			dldo2_reg: dldo2 { regulator-boot-off; status = "okay"; };
+			cpusldo_reg: cpusldo { regulator-boot-off; status = "okay"; };
+			dcdc2_reg: dcdc2 { regulator-boot-off; status = "okay"; };
+			dcdc3_reg: dcdc3 { regulator-boot-off; status = "okay"; };
+			dcdc4_reg: dcdc4 { regulator-boot-off; status = "okay"; };
+			dcdc5_reg: dcdc5 { regulator-boot-off; status = "okay"; };
 		};
 
 		charger: charger {

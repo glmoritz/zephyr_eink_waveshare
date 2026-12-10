@@ -21,3 +21,13 @@ properties:
       device PM suspend and SoC deep sleep (partials since the last full, and
       whether the controller RAM still holds the image on the glass). Needs
       at least 8 bytes of data after the prefix and checksum.
+
+  vci-supply:
+    type: phandle
+    description: |
+      Regulator that powers the panel. The driver enables it before the panel
+      init (boot and resume) and disables it after a suspend, so deep sleep
+      draws nothing for the panel. The controller RAM is lost then; the glass
+      keeps the image, and the app hands the driver the previous frame
+      (custom_ssd16xx_set_baseline). Without it the reset line is held high
+      through deep sleep instead.

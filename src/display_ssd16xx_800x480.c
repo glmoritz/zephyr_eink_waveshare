@@ -6,6 +6,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/mipi_dbi.h>
+#include <zephyr/drivers/regulator.h>
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -292,6 +293,8 @@ struct custom_ssd16xx_config {
 	/* zephyr,retention area for the state kept across a suspend (NULL if
 	 * the node has no `retention` phandle). */
 	const struct device *retention;
+	/* Panel supply (`vci-supply`), off while suspended; NULL if none. */
+	const struct device *vci;
 	/* SoC pad number of the parent mipi-dbi node's reset line, held at its
 	 * inactive level while the SoC is in deep sleep. */
 	uint8_t rst_io;
@@ -2064,8 +2067,12 @@ static void custom_ssd16xx_retain(const struct device *dev)
 	}
 }
 
-/* Controller deep sleep mode 1: RAM kept, a few uA. Leaving it takes a
- * hardware reset (the RESUME action), so the reset line is held high. */
+/* Controller deep sleep mode 1 (RAM kept, a few uA), then, with a
+ * vci-supply, the panel unpowered: the glass keeps the image, the RAM is
+ * lost (the app restores the previous frame with set_baseline). The reset
+ * line is left unheld then: held high it would feed the unpowered panel.
+ * Without a supply, leaving deep sleep takes a hardware reset (the RESUME
+ * action), so the reset line is held high. */
 static int custom_ssd16xx_suspend(const struct device *dev)
 {
 	const struct custom_ssd16xx_config *config = dev->config;
@@ -2078,6 +2085,9 @@ static int custom_ssd16xx_suspend(const struct device *dev)
 		return err;
 	}
 	custom_ssd16xx_retain(dev);
+	if (config->vci != NULL) {
+		return regulator_disable(config->vci);
+	}
 	custom_ssd16xx_hold_reset(config, true);
 	return 0;
 }
@@ -2093,6 +2103,17 @@ static int custom_ssd16xx_pm_action(const struct device *dev, enum pm_device_act
 		 * configured the reset line inactive; release the held pad to
 		 * it, then the hardware reset in panel_init wakes the panel. */
 		custom_ssd16xx_hold_reset(config, false);
+		if (config->vci != NULL) {
+			/* The hardware reset in panel_init (10 ms low, 10 ms
+			 * wait) covers the power-up. The PMIC must init first
+			 * (prj.conf priority). */
+			err = device_is_ready(config->vci) ? regulator_enable(config->vci)
+							   : -ENODEV;
+			if (err < 0) {
+				LOG_ERR("Panel supply: %d", err);
+				break;
+			}
+		}
 		err = custom_ssd16xx_panel_init(dev);
 		break;
 	case PM_DEVICE_ACTION_SUSPEND:
@@ -2523,6 +2544,8 @@ static DEVICE_API(display, custom_ssd16xx_api) = {
 		.height = DT_PROP(DT_DRV_INST(inst), height), \
 		.retention = COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, retention), \
 			(DEVICE_DT_GET(DT_INST_PHANDLE(inst, retention))), (NULL)), \
+		.vci = COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, vci_supply), \
+			(DEVICE_DT_GET(DT_INST_PHANDLE(inst, vci_supply))), (NULL)), \
 		.rst_io = CUSTOM_SSD16XX_RST_IO(DT_INST_PARENT(inst)), \
 	}; \
 	static struct custom_ssd16xx_data custom_ssd16xx_data_##inst = { \

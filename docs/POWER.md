@@ -335,6 +335,22 @@ Still open:
 - **Sleep current: 2.40 mA**, set by the board, not the ESP32. On 800 mAh:
   - a wake every 5 min: **6.7 days**;
   - every 15 min: 10.3 days.
+- **Sleep current 2.40 → 1.43 mA** (10 mA range, n = 180, sd 0.011 mA) by
+  switching off what the board powers but we don't use. From the Waveshare
+  ESP32-S3-ePaper-3.97 schematic:
+  - every PMIC rail but DCDC1 (VCC3V3) is `regulator-boot-off`: ALDO1 and
+    ALDO2 feed only audio (ES8311 AVDD, MEMS mic), the others nothing;
+  - ALDO3 switches the panel supply (Q3/Q2; its base drive alone is about
+    0.33 mA). The panel driver owns it as `vci-supply`: on before the panel
+    init, off after the suspend. The panel RAM is lost then; the wake
+    restores the previous frame from the server anyway. The reset pad is no
+    longer held high in sleep (it would feed the unpowered panel);
+  - the NS4150B amplifier's CTRL (GPIO39, R74 pull-up not fitted) is a
+    `gpio-hog` driven low, held low through deep sleep (`deep_sleep.c`);
+  - the PMIC inits at priority 82, before the display (85).
+  Left: R24 10 kΩ pulls PWR_OUT up against T1, which conducts whenever the
+  power key is not pressed (about 0.33 mA, hardware), the ES8311 digital
+  supply, the AXP2101 itself and the ESP32-S3 module.
 
 **Kit2 state:**
 - **Location and firmware:** on labsc21, running this commit (Debug +
@@ -362,6 +378,10 @@ Still open:
    cell.
 
 **Open:**
+- The DAD hold has a hole: on 1 of 3 wakes the LLSS client got "WiFi
+  connected" before the IPv6 address appeared (3.066 s vs 3.086 s),
+  connected to the AAAA address and failed at once with `EADDRNOTAVAIL`
+  (the TCP patch working); the retry back-off cost about 5 s.
 - Why the SSD1677 RAM no longer matches the glass after a wake (the
   overlap-and-erase mix says it held a real but older image, not a blank).
   Moot for the firmware, which now rewrites it; it matters only if we want
