@@ -509,6 +509,15 @@ static int sta_connect(const char *ssid, const char *pass)
 		return -ETIMEDOUT;
 	}
 
+	/* The CONNECT_RESULT handler gives sem_wifi_connected on failure too.
+	 * The ESP32 driver does not retry by itself (ESP32_WIFI_STA_RECONNECT
+	 * is off), so after a failed result no address can arrive: return now
+	 * and let the caller retry, instead of sitting out the 25 s IP wait.
+	 * That wait cost 25 s on every cold boot, whose first attempt fails. */
+	if (!atomic_get(&sta_link_up)) {
+		return -ECONNREFUSED;
+	}
+
 	/* Wait until we have *at least one* family of address — IPv4 via DHCP
 	 * or IPv6 via SLAAC, whichever arrives first.  Network might be
 	 * IPv4-only, IPv6-only, or dual-stack; we don't know in advance and
