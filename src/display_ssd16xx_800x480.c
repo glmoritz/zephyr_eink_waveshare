@@ -360,7 +360,7 @@ struct custom_ssd16xx_data {
 
 	/* The glass still shows what it showed before our suspend: set after
 	 * such a wake, cleared by the next RAM write. The app skips its boot
-	 * splash; a partial still needs the previous frame (set_baseline). */
+	 * splash; a partial still needs the previous frame (adopt_glass). */
 	bool ram_baseline;
 };
 
@@ -582,7 +582,7 @@ static int custom_ssd16xx_reset_ram_ptr(const struct device *dev)
 }
 
 /* A partial is possible: mono, the previous frame known to the MCU (from
- * this boot, or set_baseline() after a wake), no gray codes on glass, floor
+ * this boot, or adopt_glass() after a wake), no gray codes on glass, floor
  * not reached. The controller RAM alone is not trusted after a wake: on the
  * 2026-12-10 battery run, partials that relied on it left artifacts where
  * the image changed. */
@@ -2069,7 +2069,7 @@ static void custom_ssd16xx_retain(const struct device *dev)
 
 /* Controller deep sleep mode 1 (RAM kept, a few uA), then, with a
  * vci-supply, the panel unpowered: the glass keeps the image, the RAM is
- * lost (the app restores the previous frame with set_baseline). The reset
+ * lost (the app redraws the previous frame and calls adopt_glass). The reset
  * line is left unheld then: held high it would feed the unpowered panel.
  * Without a supply, leaving deep sleep takes a hardware reset (the RESUME
  * action), so the reset line is held high. */
@@ -2133,25 +2133,41 @@ bool custom_ssd16xx_glass_kept(const struct device *dev)
 	return data->ram_baseline;
 }
 
-int custom_ssd16xx_set_baseline(const struct device *dev, const uint8_t *img, size_t len)
+int custom_ssd16xx_adopt_glass(const struct device *dev)
 {
 	struct custom_ssd16xx_data *data = dev->data;
 
-	if ((img == NULL) || (len != CUSTOM_SSD16XX_BUF_BYTES)) {
-		return -EINVAL;
+	if (data->in_gray || (data->color_mode != CUSTOM_SSD16XX_MONO)) {
+		return -EBUSY;
 	}
-	memcpy(data->prev_bw_plane, img, CUSTOM_SSD16XX_BUF_BYTES);
+	memcpy(data->prev_bw_plane, data->bw_plane, CUSTOM_SSD16XX_BUF_BYTES);
 	data->prev_valid = true;
 	return 0;
 }
 
-bool custom_ssd16xx_glass_is(const struct device *dev, const uint8_t *img, size_t len)
+bool custom_ssd16xx_glass_is(const struct device *dev, const uint8_t *img, size_t len,
+			     uint16_t skip_rows, uint16_t skip_cols)
 {
 	const struct custom_ssd16xx_data *data = dev->data;
+	const uint16_t cols = MIN(skip_cols, (uint16_t)CUSTOM_SSD16XX_COLS);
+	const uint16_t rows = MIN(skip_rows, (uint16_t)CUSTOM_SSD16XX_ROWS);
+	bool same = (img != NULL) && (len == CUSTOM_SSD16XX_BUF_BYTES) && data->prev_valid &&
+		    !data->in_gray && (data->color_mode == CUSTOM_SSD16XX_MONO);
 
-	return (img != NULL) && (len == CUSTOM_SSD16XX_BUF_BYTES) && data->prev_valid &&
-	       !data->in_gray && (data->color_mode == CUSTOM_SSD16XX_MONO) &&
-	       (memcmp(data->prev_bw_plane, img, CUSTOM_SSD16XX_BUF_BYTES) == 0);
+	/* The skipped block's rows compare right of it; the rest whole. */
+	for (uint16_t y = 0U; same && (y < rows); y++) {
+		const size_t off = ((size_t)y * CUSTOM_SSD16XX_COLS) + cols;
+
+		same = (memcmp(&data->prev_bw_plane[off], &img[off],
+			       CUSTOM_SSD16XX_COLS - cols) == 0);
+	}
+	if (same) {
+		const size_t off = (size_t)rows * CUSTOM_SSD16XX_COLS;
+
+		same = (memcmp(&data->prev_bw_plane[off], &img[off],
+			       CUSTOM_SSD16XX_BUF_BYTES - off) == 0);
+	}
+	return same;
 }
 
 static int custom_ssd16xx_init(const struct device *dev)

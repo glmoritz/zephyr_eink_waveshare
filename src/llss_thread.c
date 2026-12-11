@@ -37,6 +37,10 @@
 #include "material_icons.h"
 #include "net_watchdog.h"
 #include "power_monitor.h"
+#if defined(CONFIG_POWER_CYCLE)
+#include "deep_sleep.h"
+#include "power_cycle.h"
+#endif
 #include "sys_watchdog.h"
 #include "system_flags.h"
 #include "wifi_prov.h"
@@ -578,6 +582,7 @@ static void note_server_ok(void)
 	net_fail_streak = 0;
 	sys_flag_set(SYS_FLAG_SERVER_ONLINE);
 	net_watchdog_ok();
+	device_ui_net_settled();
 }
 
 /* Record a server-reachability failure (a poll/fetch/input request failed).
@@ -595,6 +600,7 @@ static void note_server_ok(void)
  * backoff) is delegated to the connectivity watchdog (net_watchdog_fail). */
 static void note_server_failure(void)
 {
+	device_ui_net_settled();
 	if (!(sys_flag_get() & SYS_FLAG_WIFI_READY)) {
 		return; /* Wi-Fi down — not a server problem; wifi_prov path owns it. */
 	}
@@ -983,6 +989,14 @@ static void critical_hold(void)
 		llss_session_close();
 		session_open = false;
 	}
+#if defined(CONFIG_POWER_CYCLE)
+	/* Critical means on battery (USB clears it): sleep, the "charge me"
+	 * screen stays on the glass. */
+	sys_wdt_idle(llss_wdt);
+	(void)power_cycle_sleep_critical();
+	sys_wdt_alive(llss_wdt);
+	LOG_ERR("Battery critical: deep sleep failed; waiting awake");
+#endif
 	while ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u) {
 		sys_wdt_idle(llss_wdt);
 		k_sleep(K_SECONDS(5));
@@ -1018,11 +1032,12 @@ static void glass_probe(void)
  * previous image. 0 when nothing was owed or it worked; -EACCES keeps it
  * owed for after the token refresh; any other failure gives up (the
  * refresh is then full). */
-static int32_t glass_baseline(uint8_t *dst, size_t cap)
+static int32_t glass_baseline(uint8_t *dst, size_t cap, size_t *got)
 {
 	size_t len = 0;
 	int32_t rc;
 
+	*got = 0U;
 	if (glass_frame_id[0] == '\0') {
 		return 0;
 	}
@@ -1036,6 +1051,7 @@ static int32_t glass_baseline(uint8_t *dst, size_t cap)
 	}
 	if (rc == 0) {
 		LOG_INF("Glass frame %s fetched as the partial baseline", glass_frame_id);
+		*got = len;
 	} else {
 		LOG_WRN("Glass frame %s not fetched (%d): the refresh will be full",
 			glass_frame_id, rc);
@@ -1044,9 +1060,110 @@ static int32_t glass_baseline(uint8_t *dst, size_t cap)
 	return 0;
 }
 
+/* llss_request_frame(): forget the frame id at the next poll. */
+static atomic_t frame_requested = ATOMIC_INIT(0);
+
+void llss_request_frame(void)
+{
+	atomic_set(&frame_requested, 1);
+}
+
+/* Battery cycle: on battery and idle, sleep now (power_cycle.c). Closes the
+ * session first; returns only if the device stays awake. */
+/* Battery cycle, network wake: hold the first poll until just past the
+ * minute this wake aimed at (the server's new minute is rendered then); a
+ * key press ends the hold. */
+static void cycle_hold_first_poll(void)
+{
+#if defined(CONFIG_POWER_CYCLE)
+	int64_t until = k_uptime_get() + power_cycle_poll_hold_ms();
+
+	while ((k_uptime_get() < until) && (k_msgq_num_used_get(&btn_queue) == 0U)) {
+		sys_wdt_alive(llss_wdt);
+		k_msleep(MIN(100, (int32_t)(until - k_uptime_get()) + 1));
+	}
+#endif
+}
+
+/* Battery cycle: the server's frame changes every minute but this wake's
+ * has not come yet: poll again shortly instead of sleeping. */
+static bool cycle_frame_late(void)
+{
+#if defined(CONFIG_POWER_CYCLE)
+	if (power_cycle_due() && power_cycle_frame_late(last_frame_id)) {
+		k_msleep(CONFIG_POWER_CYCLE_REPOLL_MS);
+		return true;
+	}
+#endif
+	return false;
+}
+
+static void cycle_sleep_if_due(void)
+{
+#if defined(CONFIG_POWER_CYCLE)
+	/* The mode, not the flag: it is current as soon as the sample is. */
+	if (power_mode_now() == POWER_MODE_CRITICAL) {
+		sys_wdt_idle(llss_wdt);
+		(void)power_cycle_sleep_critical();
+		sys_wdt_alive(llss_wdt);
+		return;
+	}
+	if (!power_cycle_due()) {
+		return;
+	}
+	if (session_open) {
+		llss_session_close();
+		session_open = false;
+	}
+	sys_wdt_idle(llss_wdt);
+	(void)power_cycle_sleep(last_frame_id);
+	sys_wdt_alive(llss_wdt);
+	LOG_ERR("Battery cycle: deep sleep failed; staying awake");
+#endif
+}
+
+/* Nothing new from the server, but USB was plugged or unplugged (the system
+ * zone) while the glass kept its image: fetch the frame on the glass once, as the
+ * partial's baseline, and show it again with the new zone (a partial of the
+ * zone alone, not a flash). */
+static void glass_zone_refresh(void)
+{
+	size_t cap = 0;
+	size_t len = 0;
+	uint8_t *dst;
+	char id[sizeof(glass_frame_id)];
+
+	if (!display_glass_zone_stale() || (glass_frame_id[0] == '\0')) {
+		return;
+	}
+	dst = display_frame_write_buf(&cap);
+	if ((dst == NULL) || (session_ensure() < 0)) {
+		return;
+	}
+	(void)snprintf(id, sizeof(id), "%s", glass_frame_id);
+	if ((glass_baseline(dst, cap, &len) == 0) && (len > 0U)) {
+		LOG_INF("Power source changed: frame %s shown again for the zone", id);
+		(void)display_frame_submit(len, false, id);
+	}
+}
+
+/* On battery and idle: the screensaver only announces a new frame (the
+ * battery cycle doesn't fetch what nobody looks at); a key fetches it. */
+static bool saver_announces_frames(void)
+{
+#if defined(CONFIG_POWER_CYCLE)
+	return device_ui_saver_up() && (power_mode_now() == POWER_MODE_IDLE);
+#else
+	return false;
+#endif
+}
+
 static enum app_state do_poll(void)
 {
 	glass_probe();
+	if (atomic_set(&frame_requested, 0) != 0) {
+		last_frame_id[0] = '\0';
+	}
 
 	int32_t rc = session_ensure();
 
@@ -1098,6 +1215,16 @@ static enum app_state do_poll(void)
 
 	switch (state.action) {
 	case LLSS_ACTION_FETCH_FRAME:
+		if (state.frame_id[0] && saver_announces_frames()) {
+			if (strcmp(state.frame_id, last_frame_id) != 0) {
+				strncpy(last_frame_id, state.frame_id,
+					sizeof(last_frame_id) - 1);
+				LOG_INF("Saver: frame %s announced, not fetched",
+					last_frame_id);
+				device_ui_saver_frame_pending();
+			}
+			return STATE_POLLING;
+		}
 		if (state.frame_id[0] && !ui_has_server_frame()) {
 			ui_server_status_show(ICON_SYNC,
 				"Carregando tela",
@@ -1205,7 +1332,9 @@ static enum app_state do_fetch_frame(void)
 		return STATE_POLLING;
 	}
 
-	if (glass_baseline(dst, cap) == -EACCES) {
+	size_t glass_len = 0;
+
+	if (glass_baseline(dst, cap, &glass_len) == -EACCES) {
 		return STATE_REFRESHING;
 	}
 
@@ -1253,8 +1382,14 @@ static enum app_state do_fetch_frame(void)
 	/* Frame is on the wire to the panel — opportunistically pull the
 	 * pressed strips so the next press has local feedback. Cache hits
 	 * are no-ops; misses run sequentially in this thread (acceptable —
-	 * total time stays well under one poll interval). */
-	prefetch_pending_strips();
+	 * total time stays well under one poll interval). Not when the
+	 * battery cycle is about to sleep: a press wakes into a new boot. */
+#if defined(CONFIG_POWER_CYCLE)
+	if (!power_cycle_due())
+#endif
+	{
+		prefetch_pending_strips();
+	}
 
 	return STATE_POLLING;
 }
@@ -1299,6 +1434,32 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 	 * idle waits below are excused via sys_wdt_idle(). */
 	llss_wdt = sys_wdt_register("llss", 60000);
 
+#if defined(CONFIG_POWER_CYCLE)
+	if (power_cycle_clock_only()) {
+		/* The saver redraws its clock with the radio off (main didn't
+		 * start WiFi), or a critical-battery check. Sleep again unless
+		 * the first PMIC sample says USB came back. */
+		struct power_status ps = {0};
+
+		for (int32_t i = 0; (i < 50) && !ps.valid; i++) {
+			k_msleep(20);
+			power_monitor_get(&ps);
+		}
+		cycle_sleep_if_due();
+		LOG_INF("Battery cycle: staying awake; WiFi starts");
+		deep_sleep_radio_unused(false);
+		wifi_prov_start();
+	}
+	/* Behind the saver the screen is empty after a wake: the poll asks
+	 * about the newest frame the last wake knew of, so the saver can
+	 * announce a newer one. */
+	if (device_ui_saver_up() && (last_frame_id[0] == '\0')) {
+		strncpy(last_frame_id, power_cycle_frame_id(), sizeof(last_frame_id) - 1);
+	}
+#endif
+
+	uint32_t stuck_waits = 0U;
+
 	while (true) {
 		/* try / fail / wait.  If WiFi is up and clock is valid we
 		 * proceed; if either drops, we block here until both return.
@@ -1315,12 +1476,35 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 		}
 
 		sys_wdt_idle(llss_wdt);
-		uint32_t got = sys_flag_wait_all(needed, K_SECONDS(30));
+		/* 5 s in slices: a critical battery must not wait for WiFi. */
+		uint32_t got = 0U;
+
+		for (int32_t i = 0; (i < 10) && (got == 0U); i++) {
+			got = sys_flag_wait_all(needed, K_MSEC(500));
+			if ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u) {
+				break;
+			}
+		}
 
 		sys_wdt_alive(llss_wdt);
 
+		if ((got == 0U) && ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u)) {
+			continue; /* critical_hold() at the top */
+		}
 		if (got == 0) {
 			uint32_t cur = sys_flag_get();
+
+#if defined(CONFIG_POWER_CYCLE)
+			/* On battery a wake with no network gives up and
+			 * tries again at the next minute. */
+			if (k_uptime_get() > ((int64_t)CONFIG_POWER_CYCLE_MAX_AWAKE_S *
+					      MSEC_PER_SEC)) {
+				cycle_sleep_if_due();
+			}
+#endif
+			if ((++stuck_waits % 6U) != 0U) {
+				continue;
+			}
 
 			LOG_WRN("LLSS stuck waiting: have=0x%08x  "
 				"WIFI_READY=%d  TIME_VALID=%d",
@@ -1362,7 +1546,16 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 			if (app_state != STATE_POLLING) {
 				break; /* input sent us to another state */
 			}
+			cycle_hold_first_poll();
 			app_state = do_poll();
+			if ((app_state == STATE_POLLING) && cycle_frame_late()) {
+				break; /* the minute's frame is late: poll again */
+			}
+			/* Battery cycle: nothing more to do this wake. */
+			if (app_state == STATE_POLLING) {
+				glass_zone_refresh();
+				cycle_sleep_if_due();
+			}
 			/* Idle between polls: firmware check / a bounded slice of
 			 * an update download / reboot into a downloaded update.
 			 * Skipped unless the poll just succeeded, so it never adds
@@ -1382,8 +1575,12 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 		}
 		case STATE_FETCHING_FRAME:        /* -> POLLING | REFRESHING */
 			app_state = do_fetch_frame();
+			if (app_state == STATE_POLLING) {
+				cycle_sleep_if_due();  /* the frame is shown */
+			}
 			break;
 		case STATE_SLEEPING:              /* -> POLLING | FETCHING_FRAME | REFRESHING */
+			cycle_sleep_if_due();
 			if (net_fail_streak == 0 &&
 			    llss_ota_service(access_token, device_id) == -EACCES) {
 				app_state = STATE_REFRESHING;

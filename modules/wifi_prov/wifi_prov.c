@@ -580,17 +580,9 @@ static int sta_connect(const char *ssid, const char *pass)
 		k_sem_take(&sem_ip6_ready, K_NO_WAIT);
 	}
 
-	LOG_INF("Got %s — waiting up to 5 s for the other family",
-		got_v4 ? (got_v6 ? "v4+v6" : "v4") : "v6");
-
-	/* Bonus wait for the family that didn't fire yet.  Harmless if
-	 * already taken; just no-op-blocks for up to 5 s otherwise. */
-	if (!got_v4) {
-		k_sem_take(&sem_ip_ready, K_SECONDS(5));
-	}
-	if (!got_v6) {
-		k_sem_take(&sem_ip6_ready, K_SECONDS(5));
-	}
+	/* Go with what is there: the other family may come later, and the
+	 * LLSS client only connects over a family that has an address. */
+	LOG_INF("Got %s", got_v4 ? (got_v6 ? "v4+v6" : "v4") : "v6");
 
 	log_dns_servers();
 

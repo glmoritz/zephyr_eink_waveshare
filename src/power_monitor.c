@@ -1,7 +1,8 @@
 /*
  * Power monitor. See power_monitor.h and docs/POWER.md.
  *
- * Every CONFIG_POWER_MON_PERIOD_S (released by a k_timer, so it doesn't drift):
+ * Every CONFIG_POWER_MON_PERIOD_S, or at once when the quick check of USB
+ * and charging (every CONFIG_POWER_VBUS_POLL_MS) sees a change:
  *   1. read the AXP2101 charger + fuel gauge (or the `power fake` sample),
  *   2. run the pure policy (power_policy.c) and plan (power_plan.c),
  *   3. act: the "charge me" lock, the low-battery notice, WiFi power save,
@@ -21,16 +22,22 @@
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/i2c.h>
 #include <zephyr/kernel.h>
+#include <zephyr/retention/retention.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/util.h>
 
 #include "display_thread.h"
 #include "material_icons.h"
+#include "sys_zone.h"
 #include "system_flags.h"
 #if defined(CONFIG_POWER_DEEP_SLEEP)
 #include "deep_sleep.h"
+#endif
+#if defined(CONFIG_POWER_CYCLE)
+#include "power_cycle.h"
 #endif
 
 #if defined(CONFIG_LLSS_OTA)
@@ -78,12 +85,13 @@ static const struct power_thresholds thresholds = {
 static const struct power_plan_cfg plan_cfg = {
 	.active_window_ms = (uint32_t)CONFIG_POWER_ACTIVE_WINDOW_S * MSEC_PER_SEC,
 	.idle_poll_ms = CONFIG_POWER_IDLE_POLL_S * (int32_t)MSEC_PER_SEC,
+	.mains_poll_ms = CONFIG_POWER_MAINS_POLL_MS,
 	.low_notice_repeat_ms = (int64_t)CONFIG_POWER_LOW_NOTICE_REPEAT_MIN * 60 *
 				MSEC_PER_SEC,
 };
 
 /* k_uptime_get_32() of the last button, ms. Boot counts as activity, so the
- * device starts ACTIVE. (Phase 4: a timer wake must NOT count.) The 32-bit
+ * device starts ACTIVE; a timer wake does not (power_thread_fn). The 32-bit
  * clock wraps after 49.7 days; elapsed time is computed modulo 2^32. */
 static atomic_t last_activity_ms32 = ATOMIC_INIT(0);
 
@@ -91,9 +99,18 @@ static atomic_t last_activity_ms32 = ATOMIC_INIT(0);
  * power_note_activity() to know whether to act again at once. */
 static atomic_t acted_mode = ATOMIC_INIT(POWER_MODE_MAINS);
 
-/* Releases the monitor thread every period; power_monitor_kick() restarts
- * it with no delay for an immediate sample. */
+/* Releases the monitor thread every tick (the quick USB check, or the full
+ * period without it); power_monitor_kick() restarts it with no delay and
+ * asks for a full sample. */
 K_TIMER_DEFINE(power_timer, NULL, NULL);
+static atomic_t full_req = ATOMIC_INIT(1);
+
+#if CONFIG_POWER_VBUS_POLL_MS > 0
+#define POWER_TICK K_MSEC(CONFIG_POWER_VBUS_POLL_MS)
+#else
+#define POWER_TICK K_SECONDS(CONFIG_POWER_MON_PERIOD_S)
+#endif
+#define POWER_FULL_MS ((int64_t)CONFIG_POWER_MON_PERIOD_S * MSEC_PER_SEC)
 
 /* Guards `status`, `fake` and `fake_on`: written by the monitor thread and
  * the shell, read by any thread through power_monitor_get(). */
@@ -101,6 +118,42 @@ static struct k_spinlock status_lock;
 static struct power_status status;  /* last published sample + verdict */
 static struct power_sample fake;    /* `power fake` sample */
 static bool fake_on;                /* use `fake` instead of the PMIC */
+
+/* Bench: `power fake` survives deep sleep, so a kit on USB can run the
+ * battery cycle (a wake would otherwise read USB again and stay awake). */
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(power_fake_retention))
+#define FAKE_RET DEVICE_DT_GET(DT_NODELABEL(power_fake_retention))
+#else
+#define FAKE_RET NULL
+#endif
+
+static __maybe_unused void fake_keep(void)
+{
+	const struct device *ret = FAKE_RET;
+
+	if ((ret == NULL) || !device_is_ready(ret)) {
+		return;
+	}
+	if (fake_on) {
+		(void)retention_write(ret, 0, (const uint8_t *)&fake, sizeof(fake));
+	} else {
+		(void)retention_clear(ret);
+	}
+}
+
+static void fake_restore(void)
+{
+	const struct device *ret = FAKE_RET;
+
+	if ((ret == NULL) || !device_is_ready(ret) || (retention_is_valid(ret) != 1)) {
+		return;
+	}
+	if (retention_read(ret, 0, (uint8_t *)&fake, sizeof(fake)) == 0) {
+		fake_on = true;
+		LOG_WRN("power fake kept across the sleep: usb=%d %d%% %d mV",
+			fake.vbus_good, fake.battery_pct, fake.battery_mv);
+	}
+}
 
 static struct power_sample read_pmic(void)
 {
@@ -150,6 +203,84 @@ static struct power_sample read_pmic(void)
 	return s;
 }
 
+/* The quick check: USB and charging only (two charger reads, no gauge).
+ * `real`: the PMIC even under `power fake`. False when it can't be read. */
+static bool read_source_from(bool real, bool *vbus, bool *charging)
+{
+	bool ok = false;
+	k_spinlock_key_t key = k_spin_lock(&status_lock);
+
+	if (fake_on && !real) {
+		*vbus = fake.vbus_good;
+		*charging = fake.charging;
+		ok = true;
+	}
+	k_spin_unlock(&status_lock, key);
+	if (ok) {
+		return true;
+	}
+#if POWER_HAVE_PMIC
+	const struct device *const chg = DEVICE_DT_GET(CHARGER_NODE);
+	union charger_propval cv = {0};
+
+	if (!device_is_ready(chg) ||
+	    (charger_get_prop(chg, CHARGER_PROP_ONLINE, &cv) != 0)) {
+		return false;
+	}
+	*vbus = (cv.online != CHARGER_ONLINE_OFFLINE);
+	*charging = false;
+	if (charger_get_prop(chg, CHARGER_PROP_STATUS, &cv) == 0) {
+		*charging = (cv.status == CHARGER_STATUS_CHARGING);
+	}
+	ok = true;
+#else
+	ARG_UNUSED(vbus);
+	ARG_UNUSED(charging);
+#endif
+	return ok;
+}
+
+static bool read_source(bool *vbus, bool *charging)
+{
+	return read_source_from(false, vbus, charging);
+}
+
+bool power_usb_present(void)
+{
+	bool vbus = false;
+	bool charging = false;
+
+	/* Unreadable: assume USB, so nothing cuts the power on a guess. */
+	return !read_source_from(true, &vbus, &charging) || vbus;
+}
+
+/* AXP2101 "common configuration" register; bit 0 powers every rail off
+ * (XPowersLib shutdown()). No stock Zephyr driver exposes it (no ship mode).
+ * The PMIC powers on again on a VBUS *insert* or the power key: switched off
+ * with USB already in, it stays off (seen on the pccasav4 kit, 2026-12-11). */
+#define AXP2101_REG_COMMON_CFG 0x10U
+#define AXP2101_SOFT_PWROFF    BIT(0)
+
+int power_pmic_off(void)
+{
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(axp2101))
+	static const struct i2c_dt_spec pmic = I2C_DT_SPEC_GET(DT_NODELABEL(axp2101));
+
+	if (!i2c_is_ready_dt(&pmic)) {
+		return -ENODEV;
+	}
+	/* Last look, right before the cut: USB plugged in since the
+	 * decision would never start the board again. */
+	if (power_usb_present()) {
+		return -EAGAIN;
+	}
+	return i2c_reg_update_byte_dt(&pmic, AXP2101_REG_COMMON_CFG,
+				      AXP2101_SOFT_PWROFF, AXP2101_SOFT_PWROFF);
+#else
+	return -ENOTSUP;
+#endif
+}
+
 #if POWER_HAVE_WIFI_PS
 /* Maximum modem power save only while nobody waits on the device (IDLE /
  * CRITICAL). Otherwise restore the mode found before the first change:
@@ -187,12 +318,15 @@ static void wifi_ps_apply(enum power_mode mode)
 }
 #endif
 
+/* Uptime of the last low notice, or -1 since LOW rose (monitor thread; read
+ * by power_monitor_keep() right before a sleep, when the thread is idle). */
+static int64_t last_notice_ms = -1;
+
 /* Stage 3: act on the new state. */
 static void actuate(const struct power_state *prev,
 		    const struct power_state *next,
 		    const struct power_sample *s, int64_t now_ms)
 {
-	static int64_t last_notice_ms = -1; /* last low notice, or -1 since LOW rose */
 	uint32_t idle_ms = k_uptime_get_32() -
 			   (uint32_t)atomic_get(&last_activity_ms32);
 	enum power_mode mode = power_plan_mode(next, idle_ms, &plan_cfg);
@@ -305,11 +439,50 @@ static void power_thread_fn(void *p1, void *p2, void *p3)
 	bool first = true;              /* no sample published yet */
 	int32_t last_pct = POWER_UNKNOWN; /* charge at the last sample, % */
 
-	k_timer_start(&power_timer, K_NO_WAIT,
-		      K_SECONDS(CONFIG_POWER_MON_PERIOD_S));
+	fake_restore();
+
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+	/* A timer wake is not a button: the battery cycle goes on idle. */
+	if (deep_sleep_timer_wake()) {
+		atomic_set(&last_activity_ms32,
+			   (atomic_val_t)(k_uptime_get_32() - plan_cfg.active_window_ms - 1U));
+	}
+#endif
+
+	struct power_sample last = {0}; /* the last full sample */
+	int64_t next_full_ms = 0;        /* uptime of the next full sample */
+
+#if defined(CONFIG_POWER_CYCLE)
+	/* A battery-cycle wake goes on from the verdict before the sleep: the
+	 * votes keep counting, a LOW or CRITICAL already set doesn't rise
+	 * again (no second "charge me" screen, no notice before it is due). */
+	uint32_t slept_ms = 0U;
+	const struct power_keep *kept = power_cycle_power_keep(&slept_ms);
+
+	if (kept != NULL) {
+		state = kept->state;
+		if (kept->notice_age_s >= 0) {
+			last_notice_ms = MIN(-2, k_uptime_get() - (int64_t)slept_ms -
+					 ((int64_t)kept->notice_age_s * MSEC_PER_SEC));
+		}
+	}
+#endif
+
+	k_timer_start(&power_timer, K_NO_WAIT, POWER_TICK);
 
 	for (;;) {
 		(void)k_timer_status_sync(&power_timer);
+
+		bool vbus = false;
+		bool charging = false;
+
+		if (!first && (atomic_set(&full_req, 0) == 0) &&
+		    (k_uptime_get() < next_full_ms) &&
+		    (!read_source(&vbus, &charging) ||
+		     ((vbus == last.vbus_good) && (charging == last.charging)))) {
+			continue;
+		}
+		next_full_ms = k_uptime_get() + POWER_FULL_MS;
 
 		struct power_sample s = read_pmic();
 		bool faked = false;
@@ -338,7 +511,15 @@ static void power_thread_fn(void *p1, void *p2, void *p3)
 		publish_flags(&next);
 		log_edges(first, &state, &next, &s, last_pct);
 
+		struct power_status shown = { .valid = true, .faked = faked,
+					      .sample = s, .state = next,
+					      .sample_ms = now_ms };
+		struct sys_zone_state zone = sys_zone_state_of(&shown);
+
+		ui_sys_zone_update(&zone);
+
 		state = next;
+		last = s;
 		last_pct = s.battery_pct;
 		first = false;
 	}
@@ -355,10 +536,20 @@ void power_monitor_get(struct power_status *out)
 	k_spin_unlock(&status_lock, key);
 }
 
+void power_monitor_keep(struct power_keep *out)
+{
+	k_spinlock_key_t key = k_spin_lock(&status_lock);
+
+	out->state = status.state;
+	k_spin_unlock(&status_lock, key);
+	out->notice_age_s = (last_notice_ms == -1) ? -1 :
+		(int32_t)((k_uptime_get() - last_notice_ms) / MSEC_PER_SEC);
+}
+
 void power_monitor_kick(void)
 {
-	k_timer_start(&power_timer, K_NO_WAIT,
-		      K_SECONDS(CONFIG_POWER_MON_PERIOD_S));
+	atomic_set(&full_req, 1);
+	k_timer_start(&power_timer, K_NO_WAIT, POWER_TICK);
 }
 
 void power_note_activity(void)
@@ -475,6 +666,7 @@ static int cmd_power_fake(const struct shell *sh, size_t argc, char **argv)
 		key = k_spin_lock(&status_lock);
 		fake_on = false;
 		k_spin_unlock(&status_lock, key);
+		fake_keep();
 		power_monitor_kick();
 		shell_print(sh, "fake off: reading the PMIC again");
 		return 0;
@@ -493,6 +685,7 @@ static int cmd_power_fake(const struct shell *sh, size_t argc, char **argv)
 	fake = s;
 	fake_on = true;
 	k_spin_unlock(&status_lock, key);
+	fake_keep();
 	power_monitor_kick();
 	shell_print(sh, "fake on: usb=%d %d%% %d mV (debounce: %d samples of %d s)",
 		    usb, s.battery_pct, s.battery_mv,
@@ -513,6 +706,18 @@ static int cmd_power_sleep(const struct shell *sh, size_t argc, char **argv)
 	shell_print(sh, "deep sleep for %d s (a wake is a reset)", secs);
 	return deep_sleep_enter((uint32_t)secs);
 }
+
+static int cmd_power_off(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	if (strcmp(argv[1], "now") != 0) {
+		shell_error(sh, "usage: power off now");
+		return -EINVAL;
+	}
+	shell_warn(sh, "PMIC power off (refused while USB is in): plug USB in or "
+		   "press the power key to start");
+	return deep_sleep_power_off(power_pmic_off, 60U * MSEC_PER_SEC);
+}
 #endif
 
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_power,
@@ -522,6 +727,9 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_power,
 #if defined(CONFIG_POWER_DEEP_SLEEP)
 	SHELL_CMD_ARG(sleep, NULL, "Deep sleep with a timer wake: sleep <seconds>",
 		      cmd_power_sleep, 2, 0),
+	SHELL_CMD_ARG(off, NULL, "Bench: power the board off at the PMIC, on "
+		      "battery only: off now (USB insert or the power key starts it)",
+		      cmd_power_off, 2, 0),
 #endif
 	SHELL_SUBCMD_SET_END);
 

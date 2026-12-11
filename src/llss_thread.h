@@ -12,4 +12,11 @@
  */
 void llss_on_wifi(enum wifi_prov_state state, const char *info);
 
+/**
+ * Fetch the server's current frame at the next poll even if its id is the
+ * one the device knows (the screen behind the screensaver is empty after a
+ * battery-cycle wake). Any thread.
+ */
+void llss_request_frame(void);
+
 #endif /* LLSS_THREAD_H_ */

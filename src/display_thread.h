@@ -228,12 +228,42 @@ int display_frame_submit(size_t len, bool full_refresh, const char *id);
 int display_glass_frame_id(char *out, size_t size);
 
 /**
- * Hand the driver the bitmap on the glass (that frame, fetched again), so
- * the next refresh is a correct partial. Without it the first refresh after
- * a wake is full.
+ * Hand the driver the image on the glass, so the next refresh is a correct
+ * partial: the frame on the glass, fetched again into the write slot
+ * (display_frame_write_buf()), is drawn with the system zone as it was,
+ * without a refresh. Without it the first refresh after a wake is full.
  *
- * @return 0, or a negative errno (-EINVAL: not a full 1bpp frame).
+ * @return 0, or a negative errno (-EINVAL: not in the write slot).
  */
-int display_set_glass_baseline(const uint8_t *bitmap, size_t len);
+int display_set_glass_baseline(uint8_t *bitmap, size_t len);
+
+struct sys_zone_state;
+
+/**
+ * Draw the active screen (and the system zone) into the panel driver without
+ * a refresh, and make that the previous image of the next partial: for a
+ * wake that knows what the glass shows. Mono. Under lvgl_mutex.
+ *
+ * @return 0, or a negative errno (-EBUSY: the driver is in gray mode).
+ */
+int ui_redraw_as_glass_locked(void);
+
+/** Nothing waits for the display thread and it draws nothing. */
+bool display_idle(void);
+
+/**
+ * After a wake that kept the glass and drew nothing yet: the power source in
+ * the system zone on the glass (USB, charging) is not what the power monitor
+ * says now. The frame
+ * on the glass must be shown again (fetched as the partial's baseline) for
+ * the zone to update without a full refresh.
+ */
+bool display_glass_zone_stale(void);
+
+/**
+ * Show this battery state in the system zone (sys_zone.h). From the power
+ * monitor; the display thread redraws the zone when it changed.
+ */
+void ui_sys_zone_update(const struct sys_zone_state *st);
 
 #endif /* DISPLAY_THREAD_H_ */

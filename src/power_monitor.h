@@ -21,8 +21,27 @@ struct power_status {
 	int64_t sample_ms;       /* uptime of the last sample, ms */
 };
 
+/* USB is really in (the PMIC, even under `power fake`); true when the PMIC
+ * can't be read. */
+bool power_usb_present(void);
+
+/* Power the board off at the PMIC (AXP2101 soft power off). Returns only
+ * if that failed. Use deep_sleep_power_off() to get there safely. */
+int power_pmic_off(void);
+
 /* Copy the latest status. Never blocks. */
 void power_monitor_get(struct power_status *out);
+
+/* What the monitor carries across a deep sleep (battery cycle): one sample
+ * per wake would never collect the votes LOW / CRITICAL need, and the low
+ * notice would come back on every wake. */
+struct power_keep {
+	struct power_state state; /* the policy's last verdict */
+	int32_t notice_age_s;     /* since the last low notice, -1 = none */
+};
+
+/* Fill `out` right before a deep sleep. */
+void power_monitor_keep(struct power_keep *out);
 
 /* Take a sample now instead of at the next period (e.g. after a wake). */
 void power_monitor_kick(void);

@@ -37,6 +37,10 @@
 #include "press_feedback.h"
 #include "section_attrs.h"
 #include "sys_watchdog.h"
+#include "sys_zone.h"
+#if defined(CONFIG_POWER_CYCLE)
+#include "power_cycle.h"
+#endif
 
 #if defined(CONFIG_LLSS_PATTERN_TEST)
 #include "pattern_check.h"
@@ -102,6 +106,17 @@ static bool fb_fresh;  /* middle holds an unconsumed frame */
 static K_MUTEX_DEFINE(fb_mutex);
 static K_SEM_DEFINE(frame_work_sem, 0, 1);
 
+/* Work asked of the display thread and work it finished, for
+ * display_idle(): equal when nothing is waiting or being drawn. */
+static atomic_t work_req;
+static atomic_t work_done;
+
+static void display_kick(void)
+{
+	atomic_inc(&work_req);
+	k_sem_give(&frame_work_sem);
+}
+
 #define UI_STATUS_ICON_MAX  32
 #define UI_STATUS_TITLE_MAX 96
 #define UI_STATUS_BODY_MAX  192
@@ -137,6 +152,9 @@ struct pending_ui_updates {
 	char strip_bot_id[LLSS_STRIP_ID_MAX];
 	int32_t strip_top_mask;
 	int32_t strip_bot_mask;
+	/* System zone (battery), from the power monitor. */
+	bool zone_pending;
+	struct sys_zone_state zone;
 };
 
 static K_MUTEX_DEFINE(ui_req_mutex);
@@ -348,7 +366,7 @@ static void notice_hide_work_fn(struct k_work *work)
 	pending_ui.notice_pending = true;
 	pending_ui.notice_visible = false;
 	k_mutex_unlock(&ui_req_mutex);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 static K_WORK_DELAYABLE_DEFINE(notice_hide_work, notice_hide_work_fn);
@@ -464,8 +482,34 @@ static bool apply_pending_ui_locked(void)
 		need_flush = apply_power_lock_locked(&local) || need_flush;
 	}
 
+	/* The zone is on every screen: a device-local screen redraws it with
+	 * its own flush (the saver's is not a plain mono one). */
+	if (local.zone_pending && sys_zone_set_locked(&local.zone)) {
+		if (on_main) {
+			need_flush = true;
+		} else {
+			device_ui_request_render();
+		}
+	}
+
 	return need_flush;
 }
+
+/* The zone state last asked for (ui_req_mutex), and whether one was. */
+static struct sys_zone_state zone_asked;
+static bool zone_asked_valid;
+
+void ui_sys_zone_update(const struct sys_zone_state *st)
+{
+	k_mutex_lock(&ui_req_mutex, K_FOREVER);
+	pending_ui.zone_pending = true;
+	pending_ui.zone = *st;
+	zone_asked = *st;
+	zone_asked_valid = true;
+	k_mutex_unlock(&ui_req_mutex);
+	display_kick();
+}
+
 
 void ui_notice_show(const char *text)
 {
@@ -480,7 +524,7 @@ void ui_notice_show(const char *text)
 		sizeof(pending_ui.notice_text) - 1);
 	pending_ui.notice_text[sizeof(pending_ui.notice_text) - 1] = '\0';
 	k_mutex_unlock(&ui_req_mutex);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 
 	/* (Re)arm the auto-dismiss — a fresh notice restarts the timer. */
 	k_work_reschedule(&notice_hide_work, K_MSEC(NOTICE_VISIBLE_MS));
@@ -520,13 +564,25 @@ bool ui_test_hold_active(void)
 #define GLASS_RET NULL
 #endif
 
-/* Read at init, after a wake that kept the glass; "" otherwise. */
-static char boot_glass_id[DISPLAY_FRAME_ID_LEN];
+/* What the glass shows: a server frame, and the system zone drawn over it. */
+struct glass_rec {
+	char id[DISPLAY_FRAME_ID_LEN];
+	struct sys_zone_state zone;
+};
+
+/* Read at init, after a wake that kept the glass; id "" otherwise. */
+static struct glass_rec boot_glass;
+
+/* Id of the server frame frame_img shows. Under lvgl_mutex. */
+static char shown_frame_id[DISPLAY_FRAME_ID_LEN];
+
+/* The last flush left exactly the shown frame (and the zone) on the glass. */
+static bool glass_matched;
 
 static void glass_note(const char *id)
 {
 	const struct device *ret = GLASS_RET;
-	char rec[DISPLAY_FRAME_ID_LEN] = {0};
+	struct glass_rec rec = {0};
 
 	if ((ret == NULL) || !device_is_ready(ret)) {
 		return;
@@ -535,8 +591,9 @@ static void glass_note(const char *id)
 		(void)retention_clear(ret);
 		return;
 	}
-	(void)snprintf(rec, sizeof(rec), "%s", id);
-	if (retention_write(ret, 0, (const uint8_t *)rec, sizeof(rec)) < 0) {
+	(void)snprintf(rec.id, sizeof(rec.id), "%s", id);
+	rec.zone = sys_zone_shown_locked();
+	if (retention_write(ret, 0, (const uint8_t *)&rec, sizeof(rec)) < 0) {
 		LOG_WRN("Glass frame id not kept");
 	}
 }
@@ -545,14 +602,35 @@ static void glass_restore(void)
 {
 	const struct device *ret = GLASS_RET;
 
-	boot_glass_id[0] = '\0';
+	memset(&boot_glass, 0, sizeof(boot_glass));
 	if ((ret == NULL) || !device_is_ready(ret) || (retention_is_valid(ret) != 1)) {
 		return;
 	}
-	if (retention_read(ret, 0, (uint8_t *)boot_glass_id, sizeof(boot_glass_id)) < 0) {
-		boot_glass_id[0] = '\0';
+	if (retention_read(ret, 0, (uint8_t *)&boot_glass, sizeof(boot_glass)) < 0) {
+		memset(&boot_glass, 0, sizeof(boot_glass));
 	}
-	boot_glass_id[sizeof(boot_glass_id) - 1U] = '\0';
+	boot_glass.id[sizeof(boot_glass.id) - 1U] = '\0';
+}
+
+/* After a mono flush: if the glass shows the server frame (the system zone
+ * aside, which the record keeps as state), note its id for the next wake;
+ * otherwise forget it, so an overlay (toast, press feedback, status) never
+ * passes for the frame. Under lvgl_mutex. */
+static void glass_check_locked(void)
+{
+	glass_matched = false;
+#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+	if ((frame_img != NULL) && (frame_dsc.data != NULL) &&
+	    (atomic_get(&server_frame_visible) != 0) && !lock_applied &&
+	    !device_ui_is_active() && (shown_frame_id[0] != '\0')) {
+		glass_matched = custom_ssd16xx_glass_is(
+			DEVICE_DT_GET(DISPLAY_NODE),
+			frame_dsc.data + LLSS_I1_PALETTE_BYTES,
+			frame_dsc.data_size - LLSS_I1_PALETTE_BYTES,
+			(uint16_t)SYS_ZONE_H, (uint16_t)(SYS_ZONE_W / 8));
+	}
+#endif
+	glass_note(glass_matched ? shown_frame_id : NULL);
 }
 
 void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
@@ -609,14 +687,14 @@ void ui_lvgl_flush(bool dither, enum ui_refresh_ctx ctx)
 		custom_ssd16xx_refresh_partial(disp);
 	}
 
-	glass_note(NULL);
+	glass_check_locked();
 
 #ifdef CONFIG_LLSS_EPD_FAST_DRIVE
 	/* Fast drive returns after its first scan(s); the display thread spends
 	 * the rest of the pulse budget between other work. Wake it in case this
 	 * flush ran on another thread (device UI). */
 	if (custom_ssd16xx_fast_pending(disp)) {
-		k_sem_give(&frame_work_sem);
+		display_kick();
 	}
 #endif
 
@@ -713,6 +791,27 @@ static const lv_color32_t i1_palette[2] = {
  * image: LVGL decodes it line-by-line on demand (image cache + RAM-load are
  * disabled), so there is no full-screen RGB expansion and no PNG decode.
  */
+/* Point frame_img at a slot: the I1 palette goes in its first bytes. */
+static void frame_set_locked(uint8_t *slot, size_t bitmap_len)
+{
+	memcpy(slot, i1_palette, sizeof(i1_palette));
+
+	memset(&frame_dsc, 0, sizeof(frame_dsc));
+	frame_dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
+	frame_dsc.header.cf     = LV_COLOR_FORMAT_I1;
+	frame_dsc.header.w      = 800;
+	frame_dsc.header.h      = 480;
+	frame_dsc.header.stride = 800 / 8;          /* 100 bytes per row */
+	frame_dsc.data          = slot;             /* palette + bitmap, contiguous */
+	frame_dsc.data_size     = sizeof(i1_palette) + bitmap_len;
+
+	if (!frame_img) {
+		frame_img = lv_image_create(lvgl_main_scr);
+		lv_obj_align(frame_img, LV_ALIGN_CENTER, 0, 0);
+	}
+	lv_image_set_src(frame_img, &frame_dsc);
+}
+
 static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 				 bool full_refresh, const char *id)
 {
@@ -745,24 +844,9 @@ static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 	}
 #endif
 
-	/* Fill the palette LVGL expects immediately before the bitmap. */
-	memcpy(slot, i1_palette, sizeof(i1_palette));
-
-	memset(&frame_dsc, 0, sizeof(frame_dsc));
-	frame_dsc.header.magic  = LV_IMAGE_HEADER_MAGIC;
-	frame_dsc.header.cf     = LV_COLOR_FORMAT_I1;
-	frame_dsc.header.w      = 800;
-	frame_dsc.header.h      = 480;
-	frame_dsc.header.stride = 800 / 8;          /* 100 bytes per row */
-	frame_dsc.data          = slot;             /* palette + bitmap, contiguous */
-	frame_dsc.data_size     = sizeof(i1_palette) + bitmap_len;
-
-	if (!frame_img) {
-		frame_img = lv_image_create(lvgl_main_scr);
-		lv_obj_align(frame_img, LV_ALIGN_CENTER, 0, 0);
-	}
-
-	lv_image_set_src(frame_img, &frame_dsc);
+	frame_set_locked(slot, bitmap_len);
+	(void)snprintf(shown_frame_id, sizeof(shown_frame_id), "%s",
+		       (id != NULL) ? id : "");
 	atomic_set(&server_frame_visible, 1);
 
 	if (lock_applied) {
@@ -806,15 +890,11 @@ static void display_frame_locked(uint8_t *slot, size_t bitmap_len,
 			(was_first && !resume_quiet) || saver_returned || full_refresh;
 		ui_lvgl_flush(false,
 			      force_full ? UI_CTX_SWITCH : UI_CTX_SERVER);
-#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
-		if (custom_ssd16xx_glass_is(DEVICE_DT_GET(DISPLAY_NODE),
-					    slot + LLSS_I1_PALETTE_BYTES, bitmap_len)) {
-			glass_note(id);
+		if (glass_matched) {
 			LOG_INF("Glass shows frame %s", id);
 		} else {
 			LOG_INF("Glass differs from frame %s: its id is not kept", id);
 		}
-#endif
 	}
 }
 
@@ -869,6 +949,7 @@ static void display_thread_fn(void *arg1, void *arg2, void *arg3)
 		k_sem_take(&frame_work_sem, K_FOREVER);
 #endif
 		sys_wdt_alive(disp_wdt);
+		atomic_val_t seen = atomic_get(&work_req);
 
 		/* Claim the latest mailbox frame into the render slot. */
 		k_mutex_lock(&fb_mutex, K_FOREVER);
@@ -912,6 +993,7 @@ static void display_thread_fn(void *arg1, void *arg2, void *arg3)
 		if (!have && fb_btn != UI_BTN_NONE) {
 			press_feedback_show(fb_btn);
 		}
+		atomic_set(&work_done, seen);
 	}
 }
 
@@ -1004,6 +1086,9 @@ void ui_init(void)
 	 * a server "notice" arrives. */
 	notice_build_locked();
 
+	/* The system zone (battery, menu chevron), over every screen. */
+	sys_zone_init_locked();
+
 #if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
 	resume_quiet = custom_ssd16xx_glass_kept(DEVICE_DT_GET(DISPLAY_NODE));
 #endif
@@ -1013,6 +1098,17 @@ void ui_init(void)
 	} else {
 		ui_lvgl_flush(false, UI_CTX_SWITCH);
 	}
+
+#if defined(CONFIG_POWER_CYCLE)
+	/* A battery-cycle wake: the saver's idle time, and the saver itself
+	 * if it was up (its last view as the partial's previous image). */
+	uint32_t slept_ms = 0U;
+	const struct saver_resume *saver = power_cycle_saver(&slept_ms);
+
+	if (saver != NULL) {
+		device_ui_saver_resume_locked(saver, slept_ms, resume_quiet);
+	}
+#endif
 
 	k_mutex_unlock(&lvgl_mutex);
 
@@ -1039,7 +1135,7 @@ void ui_press_feedback_update_strips(const char *top_id, const char *bot_id,
 	pending_ui.strip_bot_mask = bot_mask;
 	k_mutex_unlock(&ui_req_mutex);
 
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 void ui_press_feedback_clear(void)
@@ -1048,7 +1144,7 @@ void ui_press_feedback_clear(void)
 	pending_ui.press_clear_pending = true;
 	k_mutex_unlock(&ui_req_mutex);
 
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 void ui_press_feedback_request(enum ui_btn btn)
@@ -1065,7 +1161,7 @@ void ui_press_feedback_request(enum ui_btn btn)
 	LOG_INF("BTNTRACE display request btn=%d t=%u",
 		(int)btn, k_uptime_get_32());
 	atomic_set(&press_fb_btn, (atomic_val_t)btn);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 void ui_server_status_show(const char *icon, const char *title,
@@ -1084,7 +1180,7 @@ void ui_server_status_show(const char *icon, const char *title,
 		sizeof(pending_ui.status_body) - 1);
 	pending_ui.status_body[sizeof(pending_ui.status_body) - 1] = '\0';
 	k_mutex_unlock(&ui_req_mutex);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 void ui_server_status_hide(void)
@@ -1093,7 +1189,7 @@ void ui_server_status_hide(void)
 	pending_ui.status_pending = true;
 	pending_ui.status_visible = false;
 	k_mutex_unlock(&ui_req_mutex);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 static void power_lock_request(bool on, const char *icon, const char *title,
@@ -1107,7 +1203,7 @@ static void power_lock_request(bool on, const char *icon, const char *title,
 	copy_str(pending_ui.lock_title, sizeof(pending_ui.lock_title), title);
 	copy_str(pending_ui.lock_body, sizeof(pending_ui.lock_body), body);
 	k_mutex_unlock(&ui_req_mutex);
-	k_sem_give(&frame_work_sem);
+	display_kick();
 }
 
 void ui_power_lock(const char *icon, const char *title, const char *body)
@@ -1153,17 +1249,75 @@ int display_glass_frame_id(char *out, size_t size)
 	if ((out == NULL) || (size == 0U)) {
 		return -EINVAL;
 	}
-	strncpy(out, boot_glass_id, size - 1U);
+	strncpy(out, boot_glass.id, size - 1U);
 	out[size - 1U] = '\0';
 	return 0;
 }
 
-int display_set_glass_baseline(const uint8_t *bitmap, size_t len)
+int ui_redraw_as_glass_locked(void)
 {
 #if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
-	k_mutex_lock(&lvgl_mutex, K_FOREVER);
-	int err = custom_ssd16xx_set_baseline(DEVICE_DT_GET(DISPLAY_NODE), bitmap, len);
+	const struct device *disp = DEVICE_DT_GET(DISPLAY_NODE);
 
+	if (!device_is_ready(disp)) {
+		return -ENODEV;
+	}
+	custom_ssd16xx_set_dither(disp, false);
+	custom_ssd16xx_set_color_mode(disp, CUSTOM_SSD16XX_MONO);
+	lv_obj_invalidate(lv_screen_active());
+	lv_obj_invalidate(lv_layer_top());
+	lv_refr_now(NULL);
+	return custom_ssd16xx_adopt_glass(disp);
+#else
+	return -ENOTSUP;
+#endif
+}
+
+bool display_idle(void)
+{
+	bool idle = (atomic_get(&work_done) == atomic_get(&work_req));
+
+#if defined(CONFIG_LLSS_EPD_FAST_DRIVE) && DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+	idle = idle && !custom_ssd16xx_fast_pending(DEVICE_DT_GET(DISPLAY_NODE));
+#endif
+	return idle;
+}
+
+int display_set_glass_baseline(uint8_t *bitmap, size_t len)
+{
+#if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
+	size_t cap = 0;
+	int err;
+
+	/* The bitmap must sit in the write slot, after its palette room. */
+	if ((bitmap == NULL) || (bitmap != display_frame_write_buf(&cap)) ||
+	    (len == 0U) || (len > cap)) {
+		return -EINVAL;
+	}
+
+	k_mutex_lock(&lvgl_mutex, K_FOREVER);
+	struct sys_zone_state now = sys_zone_shown_locked();
+	bool status_up = (main_status_wrap != NULL) &&
+			 !lv_obj_has_flag(main_status_wrap, LV_OBJ_FLAG_HIDDEN);
+
+	/* Draw what the glass shows (that frame, the zone as it was) into the
+	 * driver's plane without a refresh, and make it the previous image. */
+	lv_screen_load(lvgl_main_scr);
+	frame_set_locked(bitmap - LLSS_I1_PALETTE_BYTES, len);
+	if (main_status_wrap != NULL) {
+		lv_obj_set_hidden(main_status_wrap, true);
+	}
+	lv_obj_set_hidden(frame_img, false);
+	(void)sys_zone_set_locked(&boot_glass.zone);
+	err = ui_redraw_as_glass_locked();
+
+	/* Back to the present. The slot is about to be overwritten by the
+	 * next fetch: nothing may draw it. */
+	(void)sys_zone_set_locked(&now);
+	lv_obj_set_hidden(frame_img, true);
+	if (status_up) {
+		lv_obj_set_hidden(main_status_wrap, false);
+	}
 	k_mutex_unlock(&lvgl_mutex);
 	return err;
 #else
@@ -1199,6 +1353,18 @@ int display_frame_submit(size_t len, bool full_refresh, const char *id)
 	fb_fresh  = true;
 	k_mutex_unlock(&fb_mutex);
 
-	k_sem_give(&frame_work_sem);
+	display_kick();
 	return 0;
+}
+
+bool display_glass_zone_stale(void)
+{
+	bool stale;
+
+	k_mutex_lock(&ui_req_mutex, K_FOREVER);
+	/* The charge level alone waits for the next frame. */
+	stale = zone_asked_valid && resume_quiet && (boot_glass.id[0] != '\0') &&
+		(zone_asked.flags != boot_glass.zone.flags);
+	k_mutex_unlock(&ui_req_mutex);
+	return stale;
 }

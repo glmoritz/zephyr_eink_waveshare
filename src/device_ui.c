@@ -39,7 +39,9 @@ LV_FONT_DECLARE(geneva_9);     /* dense log console                            *
 
 #include "device_ui.h"
 #include "display_thread.h"
+#include "llss_thread.h"
 #include "material_icons.h"
+#include "power_monitor.h"
 #include "shtc3_thread.h"
 #include "system_flags.h"
 #include "wifi_prov.h"
@@ -104,6 +106,9 @@ enum dev_screen {
 
 static atomic_t active_scr = ATOMIC_INIT(SCR_MAIN);
 
+/* The screen the render thread last flushed (a change is a full refresh). */
+static enum dev_screen ui_prev_scr = SCR_MAIN;
+
 /* ---- Screensaver --------------------------------------------------------
  * After SAVER_IDLE_TIMEOUT_S with no new server frame AND no keypress, the
  * server (main) screen falls back to an ambient clock; any key returns. While
@@ -125,6 +130,18 @@ static atomic_t saver_last_activity_s = ATOMIC_INIT(0);
 static atomic_t saver_pending_frames  = ATOMIC_INIT(0);
 /* Uptime (s) of the last keypress — used for the "seen within 1 min" test. */
 static atomic_t saver_last_key_s      = ATOMIC_INIT(0);
+
+/* Battery cycle: the saver across deep sleep (device_ui_saver_*). */
+static struct saver_view saver_drawn;       /* the last saver render (lvgl_mutex) */
+static struct saver_view saver_glass_view;  /* on the glass after a mono flush */
+static bool saver_glass_valid;              /* saver_glass_view is on the glass */
+static struct saver_view saver_pin;         /* values a wake keeps until it knows */
+static atomic_t saver_net_pinned = ATOMIC_INIT(0); /* keep saver_pin.net_msg */
+static bool saver_env_pinned;               /* keep saver_pin's env until a sample */
+static bool saver_resumed;                  /* this boot resumed the saver */
+static atomic_t saver_drawn_min = ATOMIC_INIT(-1); /* wall minute of the last saver flush */
+static atomic_t ui_req;  /* render requests (signal_render) */
+static atomic_t ui_done; /* requests the render thread has finished */
 
 static int64_t now_s(void)
 {
@@ -196,7 +213,20 @@ static struct k_poll_signal ui_signal = K_POLL_SIGNAL_INITIALIZER(ui_signal);
 
 static void signal_render(void)
 {
+	atomic_inc(&ui_req);
 	k_poll_signal_raise(&ui_signal, 0);
+}
+
+/* Wall-clock minutes since the epoch, or -1 without a clock. */
+static int64_t wall_minute(void)
+{
+	struct timespec ts;
+
+	if (((sys_flag_get() & SYS_FLAG_TIME_VALID) == 0u) ||
+	    (sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) != 0)) {
+		return -1;
+	}
+	return (int64_t)ts.tv_sec / 60;
 }
 
 /* =========================================================================
@@ -684,96 +714,135 @@ static bool saver_flash_due(bool notified)
 	return (tm.tm_min % step) == 0;
 }
 
-static void render_saver_locked(void)
+/* What the saver would draw now. */
+static void saver_view_now(struct saver_view *v)
+{
+	struct timespec ts = {0};
+	struct tm tm = {0};
+	struct shtc3_data sd;
+
+	memset(v, 0, sizeof(*v));
+	if ((sys_flag_get() & SYS_FLAG_TIME_VALID) &&
+	    (sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) == 0)) {
+		time_t local = ts.tv_sec + (time_t)(tz_offset * 3600);
+
+		gmtime_r(&local, &tm);
+		v->have_time = 1U;
+		v->hour = (uint8_t)tm.tm_hour;
+		v->min = (uint8_t)tm.tm_min;
+		v->wday = (uint8_t)(tm.tm_wday % 7);
+		v->mday = (uint8_t)tm.tm_mday;
+		v->mon = (uint8_t)(tm.tm_mon % 12);
+	}
+	v->h24 = clock_24h ? 1U : 0U;
+
+	if (shtc3_get_latest(&sd) && sd.has_sample &&
+	    (sd.status == SHTC3_DATA_VALID || sd.status == SHTC3_DATA_SIMULATED)) {
+		v->have_env = 1U;
+		v->t_centi = (int16_t)sd.temperature_centi_c;
+		v->h_centi = (int16_t)sd.humidity_centi_pct;
+		saver_env_pinned = false;
+	} else if (saver_env_pinned) {
+		v->have_env = saver_pin.have_env;
+		v->t_centi = saver_pin.t_centi;
+		v->h_centi = saver_pin.h_centi;
+	}
+
+	v->pending = (uint16_t)CLAMP(atomic_get(&saver_pending_frames), 0, UINT16_MAX);
+
+	uint32_t net_flags = sys_flag_get();
+
+	if (atomic_get(&saver_net_pinned) != 0) {
+		v->net_msg = saver_pin.net_msg;
+	} else if (net_flags & SYS_FLAG_WIFI_PROVISIONING) {
+		v->net_msg = SAVER_NET_SETUP;
+	} else if (!(net_flags & SYS_FLAG_WIFI_READY)) {
+		v->net_msg = SAVER_NET_NO_WIFI;
+	} else if (!(net_flags & SYS_FLAG_SERVER_ONLINE)) {
+		v->net_msg = SAVER_NET_NO_SERVER;
+	} else {
+		v->net_msg = SAVER_NET_OK;
+	}
+	v->zone = sys_zone_shown_locked();
+}
+
+/* Set the saver's widgets to v. Only from v: a wake draws the same pixels. */
+static void saver_view_draw(const struct saver_view *v)
 {
 	char time_buf[8];
 	char date_buf[48];
 	char suffix[4];
-	struct timespec ts = {0};
-	struct tm tm = {0};
-	bool have_time = (sys_flag_get() & SYS_FLAG_TIME_VALID) &&
-			 sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) == 0;
 
-	if (have_time) {
-		time_t local = ts.tv_sec + (time_t)(tz_offset * 3600);
-
-		gmtime_r(&local, &tm);
-		format_hhmm(tm.tm_hour, tm.tm_min, clock_24h,
+	if (v->have_time != 0U) {
+		format_hhmm(v->hour, v->min, v->h24 != 0U,
 			    time_buf, sizeof(time_buf), suffix, sizeof(suffix));
 		snprintf(date_buf, sizeof(date_buf), "%s, %d de %s%s%s",
-			 wday_name[tm.tm_wday % 7], tm.tm_mday,
-			 month_name[tm.tm_mon % 12],
+			 wday_name[v->wday % 7], v->mday, month_name[v->mon % 12],
 			 suffix[0] ? "  " : "", suffix);
 	} else {
 		strncpy(time_buf, "--:--", sizeof(time_buf));
 		strncpy(date_buf, "Aguardando horario...", sizeof(date_buf));
 	}
-
 	lv_label_set_text(sav_date_lbl, date_buf);
 	lv_label_set_text(sav_time_lbl, time_buf);
 
-	struct shtc3_data sd;
-
-	if (shtc3_get_latest(&sd) && sd.has_sample &&
-	    (sd.status == SHTC3_DATA_VALID || sd.status == SHTC3_DATA_SIMULATED)) {
+	if (v->have_env != 0U) {
 		char tbuf[32];
 
 		snprintk(tbuf, sizeof(tbuf), "%d.%01d C    %d.%01d %%",
-			 sd.temperature_centi_c / 100,
-			 abs((sd.temperature_centi_c / 10) % 10),
-			 sd.humidity_centi_pct / 100,
-			 abs((sd.humidity_centi_pct / 10) % 10));
+			 v->t_centi / 100, abs((v->t_centi / 10) % 10),
+			 v->h_centi / 100, abs((v->h_centi / 10) % 10));
 		lv_label_set_text(sav_temp_lbl, tbuf);
 	} else {
 		lv_label_set_text(sav_temp_lbl, "");
 	}
 
-	int32_t pending = (int32_t)atomic_get(&saver_pending_frames);
-
-	if (pending > 0) {
+	if (v->pending > 0U) {
 		char nbuf[56];
 
-		if (pending == 1) {
+		if (v->pending == 1U) {
 			snprintf(nbuf, sizeof(nbuf),
 				 "Nova tela  -  pressione qualquer tecla");
 		} else {
 			snprintf(nbuf, sizeof(nbuf),
-				 "%d novas telas  -  pressione qualquer tecla",
-				 pending);
+				 "%u novas telas  -  pressione qualquer tecla",
+				 (unsigned int)v->pending);
 		}
 		lv_label_set_text(sav_banner_lbl, nbuf);
-		lv_obj_remove_flag(sav_banner, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_set_hidden(sav_banner, false);
 	} else {
-		lv_obj_add_flag(sav_banner, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_set_hidden(sav_banner, true);
 	}
 
-	/* Connectivity status — distinguish Wi-Fi loss from server loss. Shown in
-	 * the bottom band only when offline AND the pending-frames banner isn't
-	 * already there (an outage means no new frames are arriving anyway). */
-	uint32_t net_flags = sys_flag_get();
-	const char *net_msg = NULL;
+	/* Connectivity — distinguish Wi-Fi loss from server loss, in the
+	 * bottom band only when offline AND the pending-frames banner isn't
+	 * already there (an outage means no new frames are arriving anyway).
+	 * ICON_WIFI is the only connectivity glyph in the 40px font subset, so
+	 * the glyph is constant and the text tells the three states apart. */
+	static const char *const net_text[] = {
+		[SAVER_NET_OK] = NULL,
+		[SAVER_NET_SETUP] = "Configure o Wi-Fi",
+		[SAVER_NET_NO_WIFI] = "Sem conexao Wi-Fi",
+		[SAVER_NET_NO_SERVER] = "Servidor indisponivel",
+	};
+	const char *net_msg = (v->net_msg < ARRAY_SIZE(net_text)) ?
+			      net_text[v->net_msg] : NULL;
 
-	/* ICON_WIFI is the only connectivity glyph in the 40px font subset
-	 * (ICON_WARNING/ICON_WIFI_HOTSPOT aren't), so the glyph is constant and the
-	 * text distinguishes the three states. */
-	if (net_flags & SYS_FLAG_WIFI_PROVISIONING) {
-		net_msg = "Configure o Wi-Fi";
-	} else if (!(net_flags & SYS_FLAG_WIFI_READY)) {
-		net_msg = "Sem conexao Wi-Fi";
-	} else if (!(net_flags & SYS_FLAG_SERVER_ONLINE)) {
-		net_msg = "Servidor indisponivel";
-	}
-
-	if (net_msg != NULL && pending <= 0) {
+	if ((net_msg != NULL) && (v->pending == 0U)) {
 		lv_label_set_text(sav_net_icon, ICON_WIFI);
 		lv_label_set_text(sav_net_lbl, net_msg);
-		lv_obj_remove_flag(sav_net_icon, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_remove_flag(sav_net_lbl, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_set_hidden(sav_net_icon, false);
+		lv_obj_set_hidden(sav_net_lbl, false);
 	} else {
-		lv_obj_add_flag(sav_net_icon, LV_OBJ_FLAG_HIDDEN);
-		lv_obj_add_flag(sav_net_lbl, LV_OBJ_FLAG_HIDDEN);
+		lv_obj_set_hidden(sav_net_icon, true);
+		lv_obj_set_hidden(sav_net_lbl, true);
 	}
+}
 
+static void render_saver_locked(void)
+{
+	saver_view_now(&saver_drawn);
+	saver_view_draw(&saver_drawn);
 	lv_screen_load(sav_scr);
 }
 
@@ -827,6 +896,10 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
 	if (scr == SCR_SAVER) {
 		ui_auto_full_refresh(true);  /* restore the driver ghosting floor */
 		atomic_set(&active_scr, SCR_MAIN);
+		/* After a sleep the saver covered no frame: fetch the newest. */
+		if (!ui_has_server_frame()) {
+			llss_request_frame();
+		}
 		signal_render();
 		return true;
 	}
@@ -1028,32 +1101,22 @@ static lv_obj_t *mac_box(lv_obj_t *parent, int32_t x, int32_t y,
 }
 
 /* Distinct Mac title bar (mirrors the HLSS top bar): a framed white box with a
- * Chicago title.  A small down-chevron + separator hints that the top physical
- * buttons cycle the device screens / exit; nav affordance sits unintrusively to
- * the right.  This is the one prominent bar — the rest of the screen is plain. */
+ * Chicago title, on top cells 2..7 (x 204..794, rows 4..48) like the apps'
+ * bars. Cells 0..1 belong to the system zone (sys_zone.c), which draws the
+ * battery and the device-menu chevron over every screen, this one included.
+ * This is the one prominent bar — the rest of the screen is plain. */
 static void build_header(lv_obj_t *scr, const char *title)
 {
-	const int32_t bx = 6, by = 6, bw = SCR_W - 12, bh = HDR_H - 14;
+	const int32_t bx = CONFIG_LLSS_SYSTEM_ZONE_WIDTH + 4, by = 4;
+	const int32_t bw = SCR_W - 6 - bx, bh = 45;
 	lv_obj_t *bar = mac_box(scr, bx, by, bw, bh);
-
-	lv_obj_t *chev = lv_label_create(bar);
-
-	lv_obj_set_style_text_color(chev, c_ink(), 0);
-	lv_obj_set_style_text_font(chev, &lv_font_montserrat_14, 0);
-	lv_label_set_text(chev, LV_SYMBOL_DOWN);
-	lv_obj_align(chev, LV_ALIGN_LEFT_MID, 14, 0);
-
-	lv_obj_t *sep = panel(bar, 1, bh - 18);
-
-	lv_obj_set_style_bg_color(sep, c_ink(), 0);
-	lv_obj_align(sep, LV_ALIGN_LEFT_MID, 38, 0);
 
 	lv_obj_t *t = lv_label_create(bar);
 
 	lv_obj_set_style_text_color(t, c_ink(), 0);
 	lv_obj_set_style_text_font(t, &chicago_18, 0);
 	lv_label_set_text(t, title);
-	lv_obj_align(t, LV_ALIGN_LEFT_MID, 52, 0);
+	lv_obj_align(t, LV_ALIGN_LEFT_MID, 12, 0);
 
 	lv_obj_t *nav = lv_label_create(bar);
 
@@ -1396,6 +1459,13 @@ static k_timeout_t ui_next_tick(void)
 {
 	struct timespec ts;
 
+	/* A resumed saver draws as soon as it has the clock and the settings
+	 * (24 h, time zone), not at the next 30 s retry. */
+	if (saver_resumed && (atomic_get(&active_scr) == SCR_SAVER) &&
+	    (!(sys_flag_get() & SYS_FLAG_TIME_VALID) || !settings_ready)) {
+		return K_MSEC(100);
+	}
+
 	if ((sys_flag_get() & SYS_FLAG_TIME_VALID) &&
 	    sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) == 0) {
 		int32_t into_min_ms = (int32_t)(ts.tv_sec % 60) * 1000 +
@@ -1421,6 +1491,7 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 	while (true) {
 		int32_t rc = k_poll(&evt, 1, ui_next_tick());
 		bool signaled = (rc == 0);
+		atomic_val_t seen = atomic_get(&ui_req);
 
 		k_poll_signal_reset(&ui_signal);
 		evt.state = K_POLL_STATE_NOT_READY;
@@ -1462,7 +1533,16 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 		bool is_ticking = (scr == SCR_CLOCK || scr == SCR_ALARM ||
 				   scr == SCR_SAVER);
 
-		if (!signaled && !is_ticking) {
+		/* A resumed saver waits for the clock and the settings: its
+		 * first draw is a partial over the minute on the glass. */
+		bool saver_unready = (scr == SCR_SAVER) && saver_resumed &&
+				     (!(sys_flag_get() & SYS_FLAG_TIME_VALID) ||
+				      !settings_ready);
+
+		if ((!signaled && !is_ticking) || saver_unready) {
+			if (!saver_unready) {
+				atomic_set(&ui_done, seen);
+			}
 			continue;
 		}
 
@@ -1473,10 +1553,9 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 		 * update (clock tick, new log line) is a fast partial — the panel
 		 * diffs the framebuffer itself, so it doesn't matter that LVGL
 		 * repaints the whole screen. */
-		static enum dev_screen prev_scr = SCR_MAIN;
-		bool switched = (scr != prev_scr);
+		bool switched = (scr != ui_prev_scr);
 
-		prev_scr = scr;
+		ui_prev_scr = scr;
 
 		/* Dither only screens that use real gray (clock/alarm/saver ghost
 		 * segments); pure-text screens stay crisp B/W since dithering
@@ -1497,14 +1576,30 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 			ctx = switched ? UI_CTX_SWITCH : UI_CTX_UI;
 		}
 
-		if (scr == SCR_SAVER) {
+		if ((scr == SCR_SAVER) && (power_mode_now() == POWER_MODE_MAINS)) {
 			/* Saver flush = BW baseline + incremental gray pass:
 			 * the big digits get real gray anti-aliasing. */
 			ui_lvgl_flush_saver(ctx);
+			saver_glass_valid = false;
+		} else if ((scr == SCR_SAVER) && (ctx != UI_CTX_SWITCH) &&
+			   saver_glass_valid &&
+			   (memcmp(&saver_drawn, &saver_glass_view,
+				   sizeof(saver_drawn)) == 0)) {
+			/* The glass already shows this view: no refresh. */
+		} else if (scr == SCR_SAVER) {
+			/* On battery: plain mono, so the next wake can draw
+			 * this view again as the partial's previous image. */
+			ui_lvgl_flush(false, ctx);
+			saver_glass_view = saver_drawn;
+			saver_glass_valid = true;
 		} else {
 			ui_lvgl_flush(dither, ctx);
 		}
+		if (scr == SCR_SAVER) {
+			atomic_set(&saver_drawn_min, (atomic_val_t)wall_minute());
+		}
 		k_mutex_unlock(&lvgl_mutex);
+		atomic_set(&ui_done, seen);
 	}
 }
 
@@ -1543,6 +1638,11 @@ void device_ui_force_saver(void)
 }
 #endif
 
+void device_ui_request_render(void)
+{
+	signal_render();
+}
+
 void device_ui_show_main(void)
 {
 	/* Called with lvgl_mutex held by the display thread.
@@ -1577,4 +1677,89 @@ void device_ui_settings_ready(void)
 	k_mutex_lock(&ui_state_mutex, K_FOREVER);
 	settings_ready = true;
 	k_mutex_unlock(&ui_state_mutex);
+}
+
+/* =========================================================================
+ * Screensaver across deep sleep (battery cycle)
+ * ========================================================================= */
+
+void device_ui_saver_get(struct saver_resume *out)
+{
+	k_mutex_lock(&lvgl_mutex, K_FOREVER);
+	memset(out, 0, sizeof(*out));
+	out->up = device_ui_saver_up() ? 1U : 0U;
+	out->glass = (out->up != 0U) && saver_glass_valid;
+	out->view = saver_glass_view;
+	out->pending = (uint16_t)CLAMP(atomic_get(&saver_pending_frames), 0, UINT16_MAX);
+	out->idle_s = (uint32_t)MAX(now_s() - (int64_t)atomic_get(&saver_last_activity_s), 0);
+	k_mutex_unlock(&lvgl_mutex);
+}
+
+void device_ui_saver_resume_locked(const struct saver_resume *in,
+				   uint32_t slept_ms, bool glass_kept)
+{
+	/* The idle time runs on through the sleep. A frame shown on this wake
+	 * isn't "seen" by a key pressed before it. */
+	atomic_set(&saver_last_activity_s,
+		   (atomic_val_t)(now_s() - (int64_t)in->idle_s -
+				  (int64_t)(slept_ms / MSEC_PER_SEC)));
+	atomic_set(&saver_last_key_s, (atomic_val_t)(now_s() - SAVER_SEEN_WINDOW_S - 1));
+	if (in->up == 0U) {
+		return;
+	}
+
+	ui_auto_full_refresh(false);  /* the saver owns the flash cadence */
+	atomic_set(&saver_pending_frames, (atomic_val_t)in->pending);
+	atomic_set(&active_scr, SCR_SAVER);
+	saver_resumed = true;
+	saver_pin = in->view;
+	saver_env_pinned = true;
+	atomic_set(&saver_net_pinned, 1);
+
+	if (glass_kept && (in->glass != 0U)) {
+		struct sys_zone_state now = sys_zone_shown_locked();
+
+		(void)sys_zone_set_locked(&in->view.zone);
+		saver_view_draw(&in->view);
+		lv_screen_load(sav_scr);
+		if (ui_redraw_as_glass_locked() == 0) {
+			saver_glass_view = in->view;
+			saver_glass_valid = true;
+			ui_prev_scr = SCR_SAVER;  /* the next draw is a partial */
+		}
+		(void)sys_zone_set_locked(&now);
+	}
+	lv_screen_load(sav_scr);
+}
+
+bool device_ui_saver_up(void)
+{
+	return (enum dev_screen)atomic_get(&active_scr) == SCR_SAVER;
+}
+
+void device_ui_saver_frame_pending(void)
+{
+	atomic_inc(&saver_pending_frames);
+	signal_render();
+}
+
+void device_ui_net_settled(void)
+{
+	if (atomic_set(&saver_net_pinned, 0) != 0) {
+		signal_render();
+	}
+}
+
+bool device_ui_ready_to_sleep(void)
+{
+	int64_t minute;
+
+	if (atomic_get(&ui_done) != atomic_get(&ui_req)) {
+		return false;
+	}
+	if (!device_ui_saver_up()) {
+		return true;
+	}
+	minute = wall_minute();
+	return (minute < 0) || ((int64_t)atomic_get(&saver_drawn_min) == minute);
 }

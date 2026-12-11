@@ -19,6 +19,12 @@
 
 #include "device_ui.h"
 #include "display_thread.h"
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+#include "deep_sleep.h"
+#endif
+#if defined(CONFIG_POWER_CYCLE)
+#include "power_cycle.h"
+#endif
 #include "llss_thread.h"
 #include "wifi_prov.h"
 
@@ -28,7 +34,14 @@ int main(void)
 {
 	int32_t rc;
 
-	k_msleep(1500); /* USB JTAG enumeration */
+	/* USB JTAG enumeration, so the first lines reach a fresh console. Not
+	 * on a timer wake: it would cost every battery-cycle wake 1.5 s. */
+#if defined(CONFIG_POWER_DEEP_SLEEP)
+	if (!deep_sleep_timer_wake())
+#endif
+	{
+		k_msleep(1500);
+	}
 
 	LOG_INF("=== LLSS e-Ink Client v%s ===", APP_VERSION_STRING);
 
@@ -47,6 +60,14 @@ int main(void)
 	}
 
 	wifi_prov_init(llss_on_wifi);
+#if defined(CONFIG_POWER_CYCLE)
+	/* A clock-only wake: the screensaver redraws, the radio stays off
+	 * (the LLSS thread starts WiFi if the device stays awake after all). */
+	if (power_cycle_clock_only()) {
+		deep_sleep_radio_unused(true);
+		return 0;
+	}
+#endif
 	wifi_prov_start();
 
 	return 0;

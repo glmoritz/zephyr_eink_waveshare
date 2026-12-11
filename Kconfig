@@ -123,14 +123,14 @@ config LLSS_DISPLAY_BIT_DEPTH
 
 config LLSS_DISPLAY_USE_CUSTOM_FULL_LUT
 	bool "Use custom mode-2 GC LUT for full refresh"
-	default y
+	default n
 	help
 	  Full refresh via the hand-built mode-2 GC waveform (lut_gc_mode2)
-	  instead of the factory OTP mode-1 full (0x22=0xF7). On this unit the
-	  OTP mode-1 banks under-drive fine vertical detail (dithered regions
-	  wash out — 2026-07-04 investigation, docs/epd/WAVEFORMS.md), while
-	  every mode-2 waveform renders correctly. Disable only for OTP A/B
-	  experiments.
+	  instead of the factory OTP full (0x22=0xF7, the panel's own
+	  temperature-compensated waveform). Off since 2026-12-11: the custom
+	  one fades at summer temperatures in one pass (docs/epd/WAVEFORMS.md
+	  §7). Known cost of the OTP full on this unit: it under-drives fine
+	  vertical detail (dithered regions wash out, 2026-07-04).
 
 config LLSS_EPD_FAST_FULL_TEMP
 	hex "Fast-full fake temperature bank (written to 0x1A)"
@@ -186,6 +186,18 @@ config LLSS_BOTTOM_STRIP_HEIGHT
 	  HLSS currently hardcodes 50; mismatch causes the device-side press
 	  feedback (and any future strip blit) to overflow into app content.
 	  0 = no bottom strip.
+
+config LLSS_SYSTEM_ZONE_WIDTH
+	int "Width of the device-owned block of the top strip (px)"
+	default 200
+	range 0 800
+	help
+	  The device draws its system zone (battery, charging, the device-menu
+	  chevron) over the top-left of every screen, server frames included:
+	  this many pixels wide, CONFIG_LLSS_TOP_STRIP_HEIGHT tall. 200 = top
+	  slots 0 and 1 (btn9 has no key, btn10 opens the device menu).
+	  HLSS apps must start their top bar after it (cell 2, x 204). A
+	  multiple of 8: the glass check skips whole bytes.
 
 config LLSS_TLS_TAG
 	int "TLS credential sec_tag for LLSS server CA certificate"
@@ -390,6 +402,45 @@ config POWER_MON_PERIOD_S
 	int "Seconds between PMIC samples"
 	default 30
 	range 5 3600
+	help
+	  The full sample (charge, voltage) and the policy. The battery level
+	  in the system zone changes with it but is drawn only with the next
+	  screen update; plugging and unplugging USB is seen at once
+	  (POWER_VBUS_POLL_MS).
+
+config POWER_VBUS_POLL_MS
+	int "While awake, check USB (and charging) this often (ms)"
+	default 1000
+	range 0 60000
+	help
+	  Two charger reads; a change takes a full sample at once and redraws
+	  the system zone. 0: only with the full sample. The AXP2101 IRQ
+	  (PWR_IRQ, GPIO38) is not an RTC GPIO, so it could not wake the chip
+	  from deep sleep anyway; asleep, USB is seen at the next timed wake.
+
+config POWER_CRITICAL_PMIC_OFF
+	bool "Battery critical: power the board off at the PMIC"
+	default y
+	depends on POWER_CYCLE
+	help
+	  After the "charge me" screen, switch the AXP2101 off (soft power
+	  off) instead of deep sleeping: plugging USB in powers the board on at
+	  once (a cold boot), and the cell is not drained meanwhile. The PMIC's
+	  IRQ can't wake the ESP32-S3 (GPIO38 is not an RTC GPIO), so a deep
+	  sleep would only see USB at its next timed check. A cell that
+	  recovers without USB stays off until USB or the power key. If the
+	  PMIC stays on, or USB is really in (`power fake`), the device deep
+	  sleeps for POWER_CRITICAL_SLEEP_MIN instead.
+
+config POWER_CRITICAL_SLEEP_MIN
+	int "Battery critical: deep sleep, check for USB every N minutes"
+	default 30
+	range 1 1440
+	depends on POWER_CYCLE
+	help
+	  On a critical battery the "charge me" screen stays on the glass and
+	  the device deep-sleeps. Each wake reads the PMIC with the radio off
+	  and sleeps again unless USB is in or the cell recovered.
 
 config POWER_LOW_PCT
 	int "Battery LOW at or below this charge (%)"
@@ -436,6 +487,14 @@ config POWER_IDLE_POLL_S
 	default 300
 	range 30 3600
 
+config POWER_MAINS_POLL_MS
+	int "LLSS poll interval on external power (ms)"
+	default 1000
+	range 0 600000
+	help
+	  On USB the device never sleeps and polls this often, whatever the
+	  server's poll_after_ms. 0 = follow the server.
+
 config POWER_LOW_NOTICE_REPEAT_MIN
 	int "Repeat the low-battery notice this often (min)"
 	default 30
@@ -473,6 +532,105 @@ config POWER_SLEEP_DISCONNECT_MS
 	help
 	  Lets the deauthentication frame reach the AP, so the AP does not
 	  hold a stale session for this station when it wakes.
+
+config POWER_CYCLE
+	bool "Battery cycle: deep sleep between minute wakes when idle"
+	default y
+	depends on POWER_DEEP_SLEEP
+	help
+	  On battery with no button for POWER_ACTIVE_WINDOW_S, after showing
+	  what is new the device deep-sleeps until just before the next
+	  wall-clock minute (src/power_cycle.c, docs/POWER.md phase 4). On
+	  external power it never sleeps. While the screensaver shows, a wake
+	  redraws its clock and only asks LLSS whether a newer frame exists.
+
+config POWER_CYCLE_WAKE_LEAD_MS
+	int "Wake at least this long before the minute (ms)"
+	default 1500
+	range 0 30000
+	depends on POWER_CYCLE
+	help
+	  The boot takes about this long, so the screensaver's clock starts
+	  right at the minute. A network wake starts earlier, by the measured
+	  time to the first poll (POWER_CYCLE_READY_MARGIN_MS).
+
+config POWER_CYCLE_READY_MARGIN_MS
+	int "Network wake: margin over the measured wake-to-poll time (ms)"
+	default 500
+	range 0 10000
+	depends on POWER_CYCLE
+	help
+	  Each network wake measures how long it takes until the first poll
+	  can go out (WiFi, DHCP, TLS) and keeps a running average across
+	  sleeps. The next wake starts that long plus this margin before the
+	  minute, and holds the first poll until POWER_CYCLE_POLL_DELAY_MS
+	  past it, so the server's frame of the new minute is on the glass a
+	  few seconds after the minute.
+
+config POWER_CYCLE_MAX_LEAD_MS
+	int "Network wake: longest lead before the minute (ms)"
+	default 20000
+	range 1000 50000
+	depends on POWER_CYCLE
+
+config POWER_CYCLE_POLL_DELAY_MS
+	int "Network wake: first poll this long after the minute (ms)"
+	default 1500
+	range 0 30000
+	depends on POWER_CYCLE
+	help
+	  The HLSS renders its new minute just after the minute (the HASS
+	  app at +0.2 s) and pushes it to LLSS; poll once that is done.
+
+config POWER_CYCLE_FRAME_WAIT_MS
+	int "Network wake: wait this long for a late frame (ms)"
+	default 4000
+	range 0 30000
+	depends on POWER_CYCLE
+	help
+	  When the last wake brought a new frame (an app that changes every
+	  minute) and this one's first poll did not, poll again every
+	  POWER_CYCLE_REPOLL_MS until this long after the first poll, then
+	  sleep. Apps that don't change every minute pay nothing.
+
+config POWER_CYCLE_REPOLL_MS
+	int "Network wake: poll period while waiting for a late frame (ms)"
+	default 1000
+	range 100 10000
+	depends on POWER_CYCLE
+
+config POWER_CYCLE_MIN_SLEEP_MS
+	int "Shortest sleep (ms)"
+	default 5000
+	range 1000 60000
+	depends on POWER_CYCLE
+	help
+	  A minute nearer than this is skipped for the next one: a sleep this
+	  short costs more than staying awake.
+
+config POWER_CYCLE_NET_EVERY
+	int "Network on every N-th wake while the screensaver shows"
+	default 1
+	range 1 60
+	depends on POWER_CYCLE
+	help
+	  The other wakes only redraw the screensaver's clock, with the radio
+	  off. 1 = the network on every wake.
+
+config POWER_CYCLE_SETTLE_MS
+	int "Longest wait for the panel before a sleep (ms)"
+	default 10000
+	range 100 60000
+	depends on POWER_CYCLE
+
+config POWER_CYCLE_MAX_AWAKE_S
+	int "Give up on the network after this long awake (s)"
+	default 30
+	range 5 600
+	depends on POWER_CYCLE
+	help
+	  On battery, a wake that has not reached WiFi by then sleeps and
+	  tries again at the next minute.
 
 # Log level of the LLSS HTTPS client (llss_client.c). Its DBG lines time each
 # request phase: DNS, TCP+TLS connect, and the cached-address path.

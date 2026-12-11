@@ -39,6 +39,7 @@ target_sources(app PRIVATE
     src/power_policy.c
     src/power_plan.c
     src/power_monitor.c
+    src/sys_zone.c
 )
 
 # Firmware update over LLSS: MCUboot (sysbuild) builds only.
@@ -52,6 +53,7 @@ endif()
 
 # Deep sleep (phase 4, docs/POWER.md): ESP32-S3 only, see Kconfig.
 target_sources_ifdef(CONFIG_POWER_DEEP_SLEEP app PRIVATE src/deep_sleep.c)
+target_sources_ifdef(CONFIG_POWER_CYCLE app PRIVATE src/power_cycle.c)
 
 # Temporary deterministic frame pattern self-test.
 target_sources_ifdef(CONFIG_LLSS_PATTERN_TEST app PRIVATE src/pattern_check.c)

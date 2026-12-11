@@ -184,15 +184,15 @@
 };
 
 /* State kept across deep sleep (and soft resets; lost on power-on), as in
- * upstream samples/boards/espressif/deep_sleep: the last 256 B of RTC slow
+ * upstream samples/boards/espressif/deep_sleep: the last 512 B of RTC slow
  * RAM become retained RAM, holding stock retention areas (each with its own
  * prefix and CRC32, so what a power-on leaves there reads as invalid). The
  * board owns the layout so MCUboot and the app agree on it.
  */
 / {
-	rtc_retained: memory@50001f00 {
+	rtc_retained: memory@50001e00 {
 		compatible = "zephyr,memory-region", "mmio-sram";
-		reg = <0x50001f00 0x100>;
+		reg = <0x50001e00 0x200>;
 		zephyr,memory-region = "RTC_SLOW_RAM_RETAINED_MEM";
 		status = "okay";
 
@@ -220,12 +220,34 @@
 				checksum = <4>;
 			};
 
-			/* Id of the server frame on the glass (display_thread.c) */
+			/* Id of the server frame on the glass and the system zone
+			 * drawn over it (display_thread.c)
+			 */
 			glass_frame_retention: retention@50 {
 				compatible = "zephyr,retention";
 				status = "okay";
 				reg = <0x50 0x50>;
-				prefix = [46 49]; /* "FI" */
+				prefix = [46 5a]; /* "FZ": frame + zone */
+				checksum = <4>;
+			};
+
+			/* Battery cycle: the screensaver, the newest frame id, the
+			 * next wake's kind (power_cycle.c)
+			 */
+			cycle_retention: retention@a0 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0xa0 0x80>;
+				prefix = [43 59]; /* "CY" */
+				checksum = <4>;
+			};
+
+			/* Bench: `power fake` survives deep sleep (power_monitor.c) */
+			power_fake_retention: retention@120 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x120 0x20>;
+				prefix = [50 46]; /* "PF" */
 				checksum = <4>;
 			};
 		};
@@ -233,7 +255,7 @@
 };
 
 &rtc_slow_ram {
-	reg = <0x50000000 0x1f00>;
+	reg = <0x50000000 0x1e00>;
 };
 
 /* RTC timer: runs through deep sleep; stops only at power-on reset. */

@@ -12,7 +12,7 @@ events, so about 18 h on 800 mAh. Cold boot 46–58 s, 25 s of it a
 wifi_prov wait after a rejected first association (fixed the same day:
 25.6 s). Thresholds and charging verified. Details:
 [power/2026-12-09-bench](power/2026-12-09-bench/README.md).
-**Where the work stopped: see "Where we stopped (2026-12-10)" at the end.**
+**Where the work stopped: see "Where we stopped (2026-12-11)" near the end.**
 
 Battery: **1S Li-ion/LiPo, 800 mAh.** Target: **3 days** on battery
 (a default, to be tuned once the board is measured).
@@ -125,8 +125,9 @@ thread does the rest (lock, notice, WiFi power save) after each sample.
   frames land underneath (and come back on unlock), device screens and the
   screensaver give way, toasts and press feedback are suppressed, and
   buttons are swallowed before they reach the device menu or LLSS. LLSS
-  stops polling (`critical_hold()`). Phase 4: then deep sleep with a long
-  timer; the e-paper keeps the message unpowered.
+  stops polling (`critical_hold()`) and the device deep-sleeps, checking
+  for USB every `CONFIG_POWER_CRITICAL_SLEEP_MIN` (2026-12-11); the e-paper
+  keeps the message unpowered.
 - Plugging in: CRITICAL clears, the lock is released (full refresh), LLSS
   resumes and the frame returns.
 - Known gap: if CRITICAL rises during a 5-minute idle wait, LLSS notices
@@ -288,8 +289,121 @@ stale clock D + A; thresholds as proposed (Kconfig defaults above).
 Still open:
 1. The active window after a button press. Proposed: 2 min.
 2. N limits for the adaptive period. Proposed: 2–30 min, start at 5.
-3. On critical: deep sleep until USB appears, checked every 30 min?
-   Proposed: yes.
+3. ~~On critical: deep sleep until USB appears, checked every 30 min?~~
+   Done 2026-12-11.
+
+## Where we stopped (2026-12-11): system zone and the battery cycle
+
+Not committed yet. Built in `build-46`, tested on the pccasav4 kit only
+(USB, with `power fake`); Kit2 is untouched (wk3 runs until 2026-12-14).
+
+- **System zone, owned by the device, on every screen.** Top slots 0–1
+  (x 0–199, `CONFIG_LLSS_SYSTEM_ZONE_WIDTH`, height
+  `CONFIG_LLSS_TOP_STRIP_HEIGHT`): battery glyph and percent, a bolt while
+  charging, a USB mark on external power that is not charging, and the menu
+  chevron. It is an LVGL widget on `lv_layer_top()` (`src/sys_zone.c`), so
+  it covers server frames, the device UI and the saver alike. **Only the
+  power source redraws it by itself:** while awake the monitor checks USB
+  and charging every second (`CONFIG_POWER_VBUS_POLL_MS`, two charger
+  reads) and a change takes a full sample and refreshes the zone at once.
+  The charge level comes with the full sample (`CONFIG_POWER_MON_PERIOD_S`,
+  30 s) and is drawn with the next screen update. The PMIC's IRQ
+  (`PWR_IRQ`, GPIO38 on the schematic) can't wake the chip from deep sleep
+  (not an RTC GPIO) and the stock MFD driver only uses it for the power
+  key, so it is not used; asleep, USB is seen at the next timed wake.
+  Server frames must leave the zone blank: the HLSS apps now start their
+  top bar at cell 2 (`SYSTEM_CELLS = 2`; INTERFACE_DESIGN.md "The system
+  zone"). The glass check ignores the zone's rows and columns
+  (`custom_ssd16xx_glass_is`), and the glass record keeps the zone state
+  next to the frame id.
+- **Baseline by redraw.** `ui_redraw_as_glass_locked()` renders the old
+  screen through LVGL in mono without refreshing, then
+  `custom_ssd16xx_adopt_glass()` makes it the partial's previous image. It
+  replaces `custom_ssd16xx_set_baseline()`. Used for a server frame (old
+  frame + old zone) and for the saver (old view, retained).
+- **The firmware owns the battery cycle** (`CONFIG_POWER_CYCLE`,
+  `src/power_cycle.c`). In battery-idle mode (battery, no key for 120 s,
+  clock valid) it sleeps after the poll, once the display and the device UI
+  are idle. **The wake is aligned to the minute** (`power_plan_cycle_sleep_ms`,
+  ztest; at least `CONFIG_POWER_CYCLE_MIN_SLEEP_MS` away, 60 s while there
+  is no clock):
+  - each network wake measures its time to the first poll (WiFi, DHCP,
+    TLS; 11–14 s on the pccasav4 kit) and keeps a running average in the
+    cycle record (`power_plan_ready_avg`);
+  - the next network wake starts that long plus
+    `CONFIG_POWER_CYCLE_READY_MARGIN_MS` (0.5 s) before the minute
+    (`power_plan_cycle_lead_ms`, at most `CONFIG_POWER_CYCLE_MAX_LEAD_MS`;
+    a clock-only wake keeps `CONFIG_POWER_CYCLE_WAKE_LEAD_MS`, 1.5 s);
+  - the first poll waits until `CONFIG_POWER_CYCLE_POLL_DELAY_MS` (1.5 s)
+    past the minute: the HASS app renders its new minute at +0.2 s;
+  - when the last wake brought a new frame (an app with a clock) and this
+    poll did not, it polls again every `CONFIG_POWER_CYCLE_REPOLL_MS` for up
+    to `CONFIG_POWER_CYCLE_FRAME_WAIT_MS` (4 s). Apps without a clock pay
+    nothing.
+  - measured on the pccasav4 kit (USB, `power fake 0 63 3850`, 8 wakes): a
+    wake every minute at :48 s; ready 10.8–12.8 s after it; first poll at
+    +0.5 to +1.5 s past the minute; **the new minute on the glass about 3 s
+    after the minute** (14 s with a fixed 1.5 s lead);
+  - **wifi_prov goes with the first address family that comes up** (it
+    waited up to 5 s for the other one). The LLSS client skips a resolved
+    address whose family has no usable source address yet
+    (`net_if_ipv6/ipv4_select_src_addr`), so a tentative IPv6 address no
+    longer costs a failed connect. Ready time on the pccasav4 kit: 4.8–7.8 s
+    (was 10.8–12.8 s).
+  A timer wake skips main's 1.5 s
+  USB-JTAG wait and does not count as activity, so the device stays idle.
+  `bench: power fake` persists across the sleep, so a USB kit can run it.
+- **On USB the device never sleeps** and polls every 1 s
+  (`CONFIG_POWER_MAINS_POLL_MS`), whatever period the server asks for.
+- **Screensaver on battery:** a new frame id is announced on the saver
+  (count of pending frames), not fetched. The saver draws in mono, so the
+  next wake can redraw its view exactly as the baseline. A wake may be
+  clock-only, radio off, every N−1 of N wakes
+  (`CONFIG_POWER_CYCLE_NET_EVERY`; **N = 1 for now**: every wake uses the
+  network). Leaving the saver with no frame behind it asks the server for
+  one (`llss_request_frame()`).
+- **USB plugged or unplugged during a sleep, frame unchanged:** the wake
+  fetches the glass frame once as the baseline and shows it again, so only
+  the zone changes (a partial, no flash). A new charge level alone waits
+  for the next frame.
+- **The power policy's state survives the sleep** (`struct power_keep` in
+  the cycle record): with one sample per wake the LOW / CRITICAL votes
+  would never add up, and the low notice would come back on every wake.
+- **Critical battery powers the board off** (`power_cycle_sleep_critical()`,
+  `CONFIG_POWER_CRITICAL_PMIC_OFF`): the "charge me" screen goes on the
+  glass, then the AXP2101 is switched off (soft power off, register 0x10
+  bit 0, as XPowersLib's `shutdown()`; no stock Zephyr driver has it).
+  Plugging USB in powers it on at once (a cold boot); nothing drains the
+  cell meanwhile. A deep sleep could only notice USB at a timed check: the
+  PMIC's IRQ (GPIO38) can't wake the ESP32-S3. Seen on the pccasav4 kit:
+  switched off **with USB already in, the PMIC stays off** (it starts on a
+  VBUS *insert*), so the cut is refused while USB is in (checked again
+  right before the I2C write) and the device reboots instead. A cell that
+  recovers without USB stays off until USB or the power key.
+  **To confirm on the bench:** that a USB insert starts it (bench:
+  `power off now` on battery, then plug USB in).
+  Fallback, also for `power fake` with USB really in: deep sleep for
+  `CONFIG_POWER_CRITICAL_SLEEP_MIN` (30); each wake has the radio off,
+  reads the PMIC and sleeps again unless USB is in or the cell recovered
+  past the hysteresis; the glass is not touched. The LLSS thread checks for it while
+  it waits for WiFi, so a wake that turns critical doesn't connect first.
+  Bench (pccasav4 kit, 1-minute check build): CRITICAL on the first sample
+  of the wake after the 3 % sample (1.7 s), the "charge me" screen and
+  asleep at 6.1 s; each check wake asleep again 1.1 s after waking; with
+  USB back the frame returns (a full refresh).
+- **Full refresh: the panel's stock OTP waveform again** (0x22=0xF7,
+  `CONFIG_LLSS_DISPLAY_USE_CUSTOM_FULL_LUT=n`); the custom one fades at
+  summer temperatures (docs/epd/WAVEFORMS.md §7).
+- **Retained RAM** is 512 B at 0x50001e00 (`rtc_slow_ram` shrinks to
+  0x1e00): lease 0x40, epd 0x10, glass 0x50 ("FZ"), cycle 0x80 ("CY"),
+  power fake 0x20 ("PF").
+- **Bench:** `scripts/power/batsim_run.py TAG 0 END` only watches (the
+  firmware sleeps itself); a non-zero SLEEP_S still sends `power sleep` and
+  is for firmware built without the cycle.
+
+Known gaps: on mains a saver with pending frames stays until a key; the protocol
+registration does not tell the server the zone width (the apps hard-code
+two cells).
 
 ## Where we stopped (2026-12-10)
 

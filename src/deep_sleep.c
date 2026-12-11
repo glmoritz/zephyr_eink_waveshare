@@ -53,15 +53,30 @@ static const char *wake_cause_name(uint32_t causes)
 	}
 }
 
+static bool timer_wake;
+static bool radio_unused;
+
+void deep_sleep_radio_unused(bool unused)
+{
+	radio_unused = unused;
+}
+
 static int deep_sleep_log_wake(void)
 {
 	uint32_t causes = esp_sleep_get_wakeup_causes();
 
+	timer_wake = (causes & BIT(ESP_SLEEP_WAKEUP_TIMER)) != 0U;
 	LOG_INF("Wake cause: %s (0x%x)", wake_cause_name(causes), causes);
 	return 0;
 }
 
-SYS_INIT(deep_sleep_log_wake, APPLICATION, 99);
+bool deep_sleep_timer_wake(void)
+{
+	return timer_wake;
+}
+
+/* Early: the battery cycle and the power monitor ask at their init. */
+SYS_INIT(deep_sleep_log_wake, APPLICATION, 0);
 
 /* Pads whose level must survive deep sleep, where an unheld digital pad
  * floats: the speaker amplifier's CTRL (board DT amp_ctrl_hog, driven low
@@ -81,15 +96,21 @@ static void hold_sleep_pads(void)
 
 int deep_sleep_enter(uint32_t seconds)
 {
-	struct net_if *sta = net_if_get_wifi_sta();
-
-	if (seconds == 0u) {
+	if ((seconds == 0u) || (seconds > (UINT32_MAX / MSEC_PER_SEC))) {
 		return -EINVAL;
 	}
+	return deep_sleep_enter_ms(seconds * MSEC_PER_SEC);
+}
+
+/* What a sleep and a power off share: WiFi off, the panel suspended (its
+ * image and refresh state kept), the pads held. */
+static void sleep_prepare(void)
+{
+	struct net_if *sta = net_if_get_wifi_sta();
 
 	/* Deauthenticate first, so the AP doesn't keep a session for us.
 	 * Ignore the result: sleeping is the point, connected or not. */
-	if (sta != NULL) {
+	if ((sta != NULL) && !radio_unused) {
 		(void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT, sta, NULL, 0);
 		k_msleep(CONFIG_POWER_SLEEP_DISCONNECT_MS);
 	}
@@ -108,11 +129,50 @@ int deep_sleep_enter(uint32_t seconds)
 #endif
 
 	hold_sleep_pads();
+}
 
-	LOG_INF("Deep sleep for %u s", seconds);
+int deep_sleep_enter_ms(uint32_t ms)
+{
+	if (ms == 0u) {
+		return -EINVAL;
+	}
+	sleep_prepare();
+
+	LOG_INF("Deep sleep for %u ms", ms);
 	LOG_PANIC();
 
-	if (esp_sleep_enable_timer_wakeup((uint64_t)seconds * USEC_PER_SEC) != ESP_OK) {
+	if (esp_sleep_enable_timer_wakeup((uint64_t)ms * USEC_PER_MSEC) != ESP_OK) {
+		return -EINVAL;
+	}
+	sys_poweroff();
+	return -EIO; /* not reached */
+}
+
+int deep_sleep_power_off(int (*cut)(void), uint32_t fallback_ms)
+{
+	int err;
+
+	if ((cut == NULL) || (fallback_ms == 0u)) {
+		return -EINVAL;
+	}
+	sleep_prepare();
+
+	LOG_WRN("Power off (the PMIC); deep sleep for %u ms if it stays on",
+		fallback_ms);
+	LOG_PANIC();
+
+	err = cut();
+	if (err == -EAGAIN) {
+		/* Refused (USB came in): a quick reboot finds it. */
+		fallback_ms = MSEC_PER_SEC;
+	} else {
+		/* The rails fall within a few ms; still here means the PMIC
+		 * refused. */
+		k_busy_wait(500U * USEC_PER_MSEC);
+	}
+	LOG_ERR("PMIC power off not done (%d): deep sleep %u ms instead", err,
+		fallback_ms);
+	if (esp_sleep_enable_timer_wakeup((uint64_t)fallback_ms * USEC_PER_MSEC) != ESP_OK) {
 		return -EINVAL;
 	}
 	sys_poweroff();

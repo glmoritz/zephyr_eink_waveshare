@@ -363,6 +363,26 @@ static void log_tls_socket_state(int32_t sock, const char *phase)
 	}
 }
 
+/* The interface has a usable (not tentative) source address for `addr`'s
+ * family: right after a wake IPv4 is often up while the IPv6 address still
+ * runs DAD, and the other way round. */
+static bool family_ready(const struct sockaddr *addr)
+{
+	if (addr->sa_family == AF_INET6) {
+		const struct net_in6_addr *src = net_if_ipv6_select_src_addr(
+			NULL, &net_sin6(addr)->sin6_addr);
+
+		return (src != NULL) && !net_ipv6_is_addr_unspecified(src);
+	}
+	if (addr->sa_family == AF_INET) {
+		const struct net_in_addr *src = net_if_ipv4_select_src_addr(
+			NULL, &net_sin(addr)->sin_addr);
+
+		return (src != NULL) && !net_ipv4_is_addr_unspecified(src);
+	}
+	return false;
+}
+
 static int connect_tls_addr(const struct sockaddr *addr, socklen_t addrlen)
 {
 	struct sockaddr_storage target = {0};
@@ -378,6 +398,12 @@ static int connect_tls_addr(const struct sockaddr *addr, socklen_t addrlen)
 
 	if (addrlen > sizeof(target)) {
 		return -EINVAL;
+	}
+
+	if (!family_ready(addr)) {
+		LOG_DBG("LLSS connect skipped: no IPv%d address yet",
+			(addr->sa_family == AF_INET6) ? 6 : 4);
+		return -EADDRNOTAVAIL;
 	}
 
 	memcpy(&target, addr, addrlen);
@@ -466,7 +492,11 @@ static int open_tls_socket(void)
 			return sock;
 		}
 
-		LOG_WRN("Cached server address failed (%d) — re-resolving", sock);
+		if (sock == -EADDRNOTAVAIL) {
+			LOG_DBG("Cached server address not reachable yet: resolving");
+		} else {
+			LOG_WRN("Cached server address failed (%d) — re-resolving", sock);
+		}
 		invalidate_cached_server_addr();
 	} else {
 		LOG_DBG("LLSS cache miss: resolving %s", server_host);

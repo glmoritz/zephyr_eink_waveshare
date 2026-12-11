@@ -2,13 +2,18 @@
 """Long battery-simulator run of the deep-sleep cycle (runs on the bench host).
 
   batsim_run.py TAG SLEEP_S END_ISO     e.g.  batsim_run.py wk1 290 2026-12-14T09:00
+  batsim_run.py TAG 0 END_ISO           the firmware's own battery cycle: watch only
 
 Output, next to the script in ./batsim/: TAG.csv (NGM201 every 10 s: the
 gapless statistics of the window: avg/min/max current, avg power, energy;
 plus SoC, Voc, capacity left, status) and TAG.events (one line per driver step).
 
-The firmware does not yet go back to sleep on its own after a frame, so this
-driver does it: after each timer wake it waits for "Displaying frame" over
+SLEEP_S 0: the firmware sleeps on its own (CONFIG_POWER_CYCLE, minute-aligned
+wakes); the driver only watches: after each wake it waits for "Displaying
+frame" (20 s at most), then for the current to drop below 15 mA (40 s at
+most), and logs both.
+
+SLEEP_S > 0, for firmware without the cycle: after each timer wake it waits for "Displaying frame" over
 telnet (20 s at most), sends `power sleep SLEEP_S`, and checks on the NGM201
 current that the kit really went to sleep (< 15 mA within 8 s). A command
 lost in the telnet shell (POWER.md, "Open") is sent again on a new session.
@@ -197,6 +202,24 @@ while time.time() < t_end:
         continue
     silent_since = None
     seen = wait_frame(s, 20)
+    if slp == 0:
+        t_wait, r = time.time() + 40, "still awake after 40 s"
+        while time.time() < t_wait:
+            if current() < 0.015:
+                r = "asleep (firmware)"
+                break
+            time.sleep(0.5)
+        try:
+            s.close()
+        except OSError:
+            pass
+        ev(f"cycle {cycle}: frame {'seen' if seen else 'not seen in 20 s'}, {r}, "
+           f"SoC {q('BATT:SIM:SOC?')} %, Voc {q('BATT:SIM:VOC?')} V")
+        cycle += 1
+        # The next wake is at most a minute away; reconnect just before.
+        time.sleep(40 if r.startswith("asleep") else 1)
+        s = connect(time.time() + 90)
+        continue
     r = send_sleep(s)
     ev(f"cycle {cycle}: frame {'seen' if seen else 'not seen in 20 s'}, {r}, "
        f"SoC {q('BATT:SIM:SOC?')} %, Voc {q('BATT:SIM:VOC?')} V")
