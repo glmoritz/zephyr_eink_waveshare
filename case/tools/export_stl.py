@@ -44,7 +44,8 @@ manifest = {}
 
 doc = App.openDocument(model)
 doc.recompute()
-bodies = {o.Label: o for o in doc.Objects if o.TypeId == "PartDesign::Body"}
+# PartDesign bodies, plus the plain solids that tools/keyplates.py and wiring.py add
+bodies = {o.Label: o for o in doc.Objects if o.TypeId in ("PartDesign::Body", "Part::Feature")}
 failed = False
 
 

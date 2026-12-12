@@ -14,12 +14,18 @@
 #
 # Running it twice in a row changes nothing.
 #
-# Env overrides: FREECAD, BAMBU (AppImage paths), NEXTCLOUD_DIR.
+# Env overrides: FREECAD, BAMBU (AppImage paths), NEXTCLOUD_DIR. Without BAMBU, the
+# Bambu Studio flatpak is used if installed (tools/bambu-flatpak.sh), else ~/bin/Bambu*Studio*.AppImage.
 set -euo pipefail
 
 CASE_DIR=$(cd "$(dirname "$0")/.." && pwd)
 FREECAD=${FREECAD:-$HOME/bin/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage}
-BAMBU=${BAMBU:-$(ls "$HOME"/bin/BambuStudio*.AppImage 2>/dev/null | sort | tail -n1)}
+if [ -z "${BAMBU:-}" ] && flatpak info com.bambulab.BambuStudio >/dev/null 2>&1; then
+  BAMBU=$CASE_DIR/tools/bambu-flatpak.sh
+  export TMPDIR=$CASE_DIR/out/tmp     # the flatpak sees the case dir, so keep temp files there
+  mkdir -p "$TMPDIR"
+fi
+BAMBU=${BAMBU:-$(ls "$HOME"/bin/Bambu*Studio*.AppImage 2>/dev/null | sort | tail -n1)}
 NEXTCLOUD_DIR=${NEXTCLOUD_DIR:-$HOME/tutu-nextcloud/eink_display}
 
 sync=0
@@ -100,8 +106,8 @@ if [ "$sync" = 1 ]; then
   cp -p "$CASE_DIR/$model" "$nc_model"
   cp -pr "$CASE_DIR/assembly/." "$NEXTCLOUD_DIR/assembly/"
   cp -p "$CASE_DIR"/stl/*.stl "$NEXTCLOUD_DIR/print/stl/"
-  profile=$(cfg "import os; print(os.path.splitext(os.path.basename(c['profile']))[0])")
   for plate in "${plates[@]}"; do
+    profile=$(cfg "import os; print(os.path.splitext(os.path.basename(c['plates']['$plate'].get('profile', c['profile'])))[0])")
     cp -p "$CASE_DIR/out/$plate.3mf" "$NEXTCLOUD_DIR/print/case_${plate}_$profile.3mf"
   done
   echo "  done"

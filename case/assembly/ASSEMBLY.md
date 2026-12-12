@@ -1,146 +1,190 @@
 # E-ink display: assembly guide
 
-This guide is for the case in `Case-v2.FCStd`. The pictures come from the model. Orange arrows show which way each part moves.
+This guide is for the case in `Case-v2.FCStd`: key plates (2026-12-11) and the
+wiring plan (2026-12-11). The pictures come from the model.
 
-From step 3 onward, the shell lies **screen face down** on the table, and you build up through the open back.
-
-![Parts](img/parts.png)
+From step 1 onward, the shell lies **screen face down** on the table, and you build up
+through the open back. Every wire runs in the 3 mm gap between the support's underside
+and the lid. Nothing is printed around a wire; the lid closes over it.
 
 ## Parts and hardware
 
-| Part | Qty | Notes |
-|---|---|---|
-| Shell (OuterShell) | 1 | Print it screen face down. |
-| Support (IntermediateSupport) | 1 | Print it flat. |
-| Back lid (BackLid) | 1 | Print it flat with the outside face down. The rib arches bridge up to 6.4 mm. |
-| Button bar (TopButtonBar) | 1 | Print it **open side down**, with the end wings on the bed. It needs no supports. |
-| Top cap | 7 | Print stem-down with tree supports; the flange then overhangs about 1.3 mm. Each flange has two spring tongues with bumps on the back. |
-| Front cap | 8 | Print flange down. Each flange has two thin spring tongues with bumps on top. Cap 2 has a notched inner edge to clear the board's joystick. |
-| Tact switch 6×6 mm THT, 4.3 mm tall | 15 | 7 on top, 8 on the front. |
-| Waveshare e-paper board | 1 | |
-| Battery | 1 | |
-| I2C expander | 1 | |
-| M2.5 × 12, pan or low head | 4 | Lid → support → board standoffs. |
-| Round-head self-tapping screw (as on the first print) | 4 | Through the side walls into the lid, 2 per side. The seat is a Ø5.0 × 0.5 mm counterbore over a 45° cone, so the head sits flush. |
-| Thin wire, solder, double-sided tape | — | |
+| Part | Qty | Material | Notes |
+|---|---|---|---|
+| Shell (OuterShell) | 1 | PLA | Screen face down. |
+| Support (IntermediateSupport) | 1 | PLA | Flat. Front-switch pockets, plate rails, MCP23017 pocket. |
+| Back lid (BackLid) | 1 | PLA | Outside face down. Key posts, battery tray. |
+| Top switch bar (TopSwitchBar) | 1 | PLA | Open side down, no supports. Holds the 7 top switches. |
+| Top key plate (TopKeyPlate) | 1 | **PETG** | Flat. 7 keys on flexure arms. |
+| Front key plates A and B | 1 + 1 | **PETG** | Flat. A = front keys 1–2, B = keys 3–8. |
+| Tact switch 6×6 mm THT, 4.3 mm tall | 15 | | 7 on top, 8 on the front. |
+| Waveshare ESP32-S3 e-paper 3.97 board | 1 | | |
+| LiPo 43 × 24.6 × 8.9 mm, leads from one corner | 1 | | MX1.25 plug for the BAT connector. |
+| MCP23017 module (CJMCU-2317 type, 27 × 21 mm) | 1 | | Without header pins: wires go straight into the holes. |
+| M2.5 × 12, pan or low head | 4 | | Lid → support → board standoffs. |
+| Round-head self-tapping screw | 4 | | Side walls into the lid, 2 per side. |
+| Wire 30 AWG (Kynar) | ~1.5 m | | Keys and board cable. |
+| Bare tinned copper wire, 0.5–0.6 mm | ~20 cm | | The two GND buses. |
+| Kapton tape, 0.5 mm double-sided foam tape | | | |
 
-**Tools:** soldering iron, small screwdriver.
+Plates (`case/tools/build.sh`): `keyplates-petg`, `reprint-2` (the PLA parts that
+changed) and `full` (all PLA parts).
+
+**Tools:** soldering iron with a fine tip, multimeter, small screwdriver.
+
+## How the keys work
+
+![Top key plate](img/keyplates_top.png)
+![Front key plates](img/keyplates_front.png)
+
+Each key is a paddle on PETG flexure arms, part of one plate. There are no loose caps and
+no springs. The arms bend in the print plane, so the layers don't take the load. The
+switch actuator presses 0.2 mm into its paddle, so nothing rattles, and the switch body
+is the hard stop.
+
+![Top key section](img/top_key_section.png)
+![Front key section](img/front_key_section.png)
+
+## Before you start
+
+- **Check the switches.** Beep the legs at rest. On a standard 6×6 switch, the legs facing
+  each other across the body (6.5 mm apart) are always connected. Pressing joins the two
+  pairs. The wiring below uses one pair as GND and the other as the signal.
+- **Check the MCP23017 module.**
+  - A0, A1 and A2 must read 0 V and RESET must read VCC. If they float, bridge them on
+    the module.
+  - Its back face (no chip) must be flat: it rests on the pocket ceiling.
+  - Nothing on the chip side may be taller than 3 mm.
+- **Pre-wire the 7 top switches.** Solder a 30 AWG wire, about 15 cm long, to one
+  **upper** leg of each switch. The lower legs get the GND bus later.
+
+## Wiring plan
+
+![Wiring plan](img/wiring_plan.png)
+
+The drawing is the case seen from the back with the lid off, so USB-C is on the **left**.
+
+| From | To the MCP23017 module |
+|---|---|
+| Front keys F1–F8 (left to right seen from the front), back leg | A0–A7 |
+| Top keys T1–T7 (left to right seen from the front), upper leg | B0–B6 |
+| Front GND bus: bare wire over all the front-row legs | GND on the 2×10 row |
+| Top GND bus: bare wire in the bar's groove, on the lower legs | the same GND hole |
+| Board 3V3 / GND / SDA / SCL test points | 1×10 VCC / GND / SI / SCK |
+| Board GP1 test point | ITA |
+
+- Power the module from **3V3, never 5V**. At 5V the MCP would drive SDA, SCL and INT
+  above the ESP32's 3.3 V limit.
+- INT goes on GP1, not GP0: GP0 is the BOOT pin, and a low level at reset would start
+  download mode.
+- The board's test points are in the corner between the SD socket and the board top
+  edge: 5V GND 3V3 RX TX SDA SCL GP0 GP1.
+- **Firmware:** `int-gpios` moves from GPIO4 to GPIO1. The keys that were on GPIO5–8 move
+  to MCP pins 8–14. Zephyr's driver sets IOCON.MIRROR, so ITA covers both ports.
 
 ---
 
-## A. Button-bar sub-assembly (on the bench)
+## Steps
 
-### Step 1: switches into the bar
-![Step 1](img/step01.png)
-
-- First solder wires to the legs of each of the 7 top switches.
-- Hold the bar **open side up**.
-- Drop each switch into its pocket with the actuator facing the slotted front edge.
-- The legs go into the side channels, and the wires leave through the open bottom or back of those channels.
-
-### Step 2: caps into the bar
-![Step 2](img/step02.png)
-
-- Slide a top cap into each slot in front of a switch.
-- The two small bumps on the back of the flange ride on the slot's back wall: push the cap in firmly until it is fully seated. That light pressure is what stops the rattle.
-- The flange goes into the wide slot, with the nub toward the switch. The stem sits in the U-cut of the front lip.
-- Keep the bar open side up from now on. Gravity holds the caps and switches in place.
-
----
-
-## B. Main assembly (shell screen face down)
-
-### Step 3: front caps
-![Step 3](img/step03.png)
-
+### Step 1: front key plates
 - Lay the shell screen face down.
-- Drop the 8 front caps, stem first, into the button holes along the bottom edge of the screen face. The spring bumps face the inside of the front wall.
-- The cap with the notched edge is **button 2**: second hole from the left seen from the front, so second from the **right** while the shell lies face down. The notch points toward the screen.
+- Drop plate A (keys 1–2) and plate B (keys 3–8) stems first into the front button
+  holes. Seen from the back, plate A is on the **right**.
 
-### Step 4: e-paper board
-![Step 4](img/step04.png)
+### Step 2: e-paper board
+![Step 2](img/step04.png)
 
-- Lower the board **display side down** onto the ledge around the screen window.
-- The USB connector goes toward the USB hole in the right-hand wall.
+- Lower the board **display side down** onto the ledge around the screen window, with
+  USB-C toward the USB hole.
+- Solder the 5-wire board cable (3V3, GND, SDA, SCL, GP1, about 12 cm) to the test
+  points. Lay it flat toward the middle of the board.
+- Plug the battery into **BAT**: the MX1.25 connector nearest the USB side.
 
-### Step 5: support with the front switches
-![Step 5](img/step05.png)
+### Step 3: support and front switches
+- Put the 8 front switches into the support's pockets, legs through the slots.
+- Lower the support onto the board, so its corner bosses sit on the standoffs. Its rails
+  clamp the front plate frames, and each switch now presses its paddle.
+- Feed the battery lead and the board cable past the support: the plug passes under the
+  2 mm strip above the battery opening.
 
-- The 8 front switches go in the support's pockets, with their legs through the support. Wire them before this step.
-- Lower the support onto the board, so its 4 corner bosses sit on the board's standoffs.
-- Each front switch now sits under its front cap.
+### Step 4: front wiring
+- **GND bus:** solder one bare wire across all the front-row legs (the ones nearest the
+  front wall), F1 to F8. At F8, continue it in insulated wire to the module position: up
+  the corridor between F8 and the corner pillar.
+- **Signals:** solder a 30 AWG wire to one back-row leg of each switch. Run all 8 along
+  the band between the two leg rows to the right corner seen from the front (left seen
+  from the back), then up the same corridor.
+- Tape the bundle to the support with Kapton. Keep it in that band, in front of the lid
+  pads, so the pads can't pinch it.
 
-### Step 6: lower the button bar
-![Step 6](img/step06.png)
+### Step 5: top key plate and switch bar
+- Stand the top key plate against the inside of the top wall, stems through the 7 holes.
+- Slide the pre-wired switches into the bar's pockets from below, actuators toward the
+  front edge. The wires leave through the back of the lead channels.
+- Lower the bar into the long cut-out, about 0.5 mm away from the key plate, then push it
+  against the plate. The switch actuators now press the paddles.
+- **GND bus:** lay one bare wire along the groove in the bar's underside. It touches every
+  lower leg. Solder it to each switch from below. At T7, continue it in insulated wire
+  with the signals.
+- Bring the 7 signal wires straight back from each switch, where the gaps between the
+  lid posts will be. Run them along the 2 mm strip above the battery opening to the
+  right side seen from the front, then down to the module.
+- Bring the board cable down through the gap behind the bar, between the post positions
+  of T6 and T7.
 
-- Take the button bar from step 2, still open side up.
-- Lower it through the long cut-out in the support, about **3.5 mm away from the top wall**. This keeps the cap stems clear of the wall.
-- The wings on each end of the bar come to rest on the support.
+### Step 6: MCP23017 module
+![Fixture details](img/wiring_details.png)
 
-### Step 7: slide the bar to the wall
-![Step 7](img/step07.png)
+- Cut every wire to the module position with about 25 mm of slack. Strip them and insert
+  them from the **chip side**. Solder them on the back.
+- If the module's A0–A2 / RESET aren't strapped, add those jumpers now.
+- Turn the module chip side toward you (toward the lid) and press it into its pocket. The
+  six crush ribs hold it, and its back rests on the ceiling band. The pin rows sit over
+  the slots. The 2×10 row faces the front keys and VCC/GND faces the USB end.
+- Fold the slack into the gap and tape it.
 
-- Push the bar toward the top wall until it stops.
-- All 7 cap stems pop through the holes in the top wall.
-- Press each cap from outside: it should move and click freely.
-
-### Step 8: battery
-![Step 8](img/step08.png)
-
-- Put the battery into the large pocket in the support.
-
-> The battery fit is still an open design item and may change.
-
-### Step 9: expander on the lid (on the bench)
-![Step 9](img/step09.png)
-
-- Put the lid on the bench with its inside face up: pads, rib and blocks pointing up.
-- Fix the I2C expander in its place near the right-hand edge, for example with double-sided tape.
-- Wire it: front switches, top switches (through the arches under the rib) and the I2C cable to the board.
-
-### Step 10: close the lid
-![Step 10](img/step10.png)
-
-- Turn the lid over, so its inside faces the case, and lower it into the open back.
-- Three things must line up:
-  - the **rib** drops into the gap behind the button bar and locks the bar in place;
+### Step 7: battery and lid
+- Put 0.5 mm double-sided foam tape on the battery and press it into the lid tray. The
+  lead corner goes into one of the two open top corners; flip the battery over if
+  needed.
+- Close the lid, leaving the battery lead slack folded beside the tray. Three things
+  must line up:
+  - the posts drop behind the switch bar, between the wires;
   - the side blocks pass through the notches in the support;
-  - the 7 pads on the lid touch the underside of the support, under the front buttons.
-- Make sure no wire is caught under the lid edge.
+  - the pads touch the underside of the support under the front keys.
+- Make sure no wire is caught under a post, pad or the lid edge.
 
-### Step 11: lid screws
-![Step 11](img/step11.png)
+### Step 8: lid screws
+![Step 8](img/step11.png)
 
-- Put 4 × **M2.5 × 12** screws through the counterbored holes in the lid corners.
-- Each one passes through the lid pillar and the support boss, into a board standoff.
-- Tighten gently: this clamps the board against the ledge.
+- Put 4 × **M2.5 × 12** screws through the counterbored holes in the lid corners, into
+  the board standoffs. Tighten gently.
 
-### Step 12: side screws
-![Step 12](img/step12.png)
+### Step 9: side screws
+![Step 9](img/step12.png)
 
-- Put the 4 round-head screws through the side walls, **2 on the left and 2 on the right**. The heads should end flush with the wall.
-- They go into the blocks on the lid, cutting their own thread in the 2.2 mm holes.
-- These screws hold the lid in the shell. Nothing shows on the screen face.
+- Put the 4 round-head screws through the side walls, 2 per side, into the lid blocks.
 
-### Step 13: done
-![Step 13](img/step13.png)
+### Step 10: test
+- Press every key: each should click and spring back, with no rattle at rest.
+- With the firmware: all 15 keys report, and an i2c scan shows 0x20.
 
 ---
 
 ## Taking it apart
 
 1. Remove the 4 side screws and the 4 lid screws.
-2. Lift the lid out, and unplug or unsolder the wiring if needed.
-3. Take out the battery.
-4. Slide the button bar about 3.5 mm away from the top wall, then lift it out with the caps and switches in it.
-5. Lift out the support, then the board.
+2. Lift the lid: the battery comes with it. Unplug the battery.
+3. Lift the module out of its pocket. The wires stay soldered, so it hangs on its slack.
+4. Lift out the switch bar, then the top key plate.
+5. Unsolder the board cable if needed. Lift out the support, then the board and the
+   front plates.
 
 ## Assumptions to check
 
-These aren't confirmed yet:
-
-- The switches are 6×6 THT, 4.3 mm tall.
-- The board's standoffs accept M2.5 screws from below.
-- The expander is fixed with tape.
-- Wire routing isn't in the model; it's described in the text only.
-- The battery fit is not final (see step 8).
+- The switches are 6×6 THT, 4.3 mm tall, and their legs are connected as described above.
+- The module layout: pins at 2.54 mm pitch, 2.07 mm from the short edges, rows 1.3 and
+  3.84 mm from the long edges. On the 2×10 row, A is the outer row (from the pin order
+  given); if not, just swap the A and B wires.
+- The key plates are designed around PETG. Flexure strain is about 0.6 % on the top keys
+  and up to 1.5 % on front key 1.

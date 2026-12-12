@@ -104,7 +104,7 @@ def main():
     case_dir, plate_name, out_path = sys.argv[1:4]
     cfg = json.load(open(os.path.join(case_dir, "print", "print.json")))
     plate = cfg["plates"][plate_name]
-    profile_raw = open(os.path.join(case_dir, "print", cfg["profile"]), "rb").read()
+    profile_raw = open(os.path.join(case_dir, "print", plate.get("profile", cfg["profile"])), "rb").read()
     profile = json.loads(profile_raw)
     xs = [float(p.split("x")[0]) for p in profile["printable_area"]]
     ys = [float(p.split("x")[1]) for p in profile["printable_area"]]

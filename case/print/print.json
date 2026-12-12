@@ -1,62 +1,101 @@
 {
   "model": "Case-v2.FCStd",
   "profile": "bambu/X1C_0.4_PLA_white.config",
-
   "tessellation": {
     "linear_deflection_mm": 0.01,
     "angular_deflection_deg": 5
   },
-
   "parts": {
     "shell": {
       "body": "OuterShell",
-      "rotate_xyz_deg": [180, 0, 0],
+      "rotate_xyz_deg": [
+        180,
+        0,
+        0
+      ],
       "note": "screen face down"
     },
     "support": {
       "body": "IntermediateSupport",
-      "rotate_xyz_deg": [0, 0, 0],
-      "note": "flat"
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "note": "flat, underside on the bed; the module pocket ceiling bridges 28 mm"
     },
     "back_lid": {
       "body": "BackLid",
-      "rotate_xyz_deg": [0, 0, 0],
-      "note": "outside face down; rib arches bridge up to 6.4 mm"
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "note": "outside face down; key posts, battery tray"
     },
-    "top_button_bar": {
-      "body": "TopButtonBar",
-      "rotate_xyz_deg": [0, 0, 0],
-      "note": "open side down, end wings on the bed, no supports"
+    "top_switch_bar": {
+      "body": "TopSwitchBar",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "note": "open side down: switch pockets, lead channels and the GND groove open on the bed; no supports"
     },
-    "top_caps_x7": {
-      "body": "TopButtonCaps",
-      "rotate_xyz_deg": [90, 180, 0],
-      "note": "stem down; tree supports under the flange",
-      "bambu": {
-        "enable_support": "1",
-        "support_type": "tree(auto)",
-        "support_on_build_plate_only": "1",
-        "support_remove_small_overhang": "0"
-      }
+    "top_key_plate": {
+      "body": "TopKeyPlate",
+      "rotate_xyz_deg": [
+        90,
+        0,
+        0
+      ],
+      "note": "PETG, flat: inner face on the bed so the flexures print in the layer plane; stems up"
     },
-    "front_caps_x8": {
-      "body": "FrontButtonCaps",
-      "rotate_xyz_deg": [0, 0, 0],
-      "note": "flange down; ironed top",
-      "bambu": {
-        "ironing_type": "top"
-      }
+    "front_key_plate_a": {
+      "body": "FrontKeyPlateA",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "note": "PETG, flat on the bed, stems up (keys 1-2)"
+    },
+    "front_key_plate_b": {
+      "body": "FrontKeyPlateB",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "note": "PETG, flat on the bed, stems up (keys 3-8)"
     }
   },
-
   "plates": {
     "full": {
-      "note": "every part of one case",
-      "parts": ["shell", "support", "back_lid", "top_button_bar", "top_caps_x7", "front_caps_x8"]
+      "note": "every PLA part of one case",
+      "parts": [
+        "shell",
+        "support",
+        "back_lid",
+        "top_switch_bar"
+      ]
     },
-    "reprint-1": {
-      "note": "parts changed after the first print test (2026-12-04): side-screw seats, cap springs, joystick notch",
-      "parts": ["shell", "top_button_bar", "top_caps_x7", "front_caps_x8"]
+    "keyplates-petg": {
+      "note": "PETG flexure key plates",
+      "profile": "bambu/X1C_0.4_PETG.config",
+      "parts": [
+        "top_key_plate",
+        "front_key_plate_a",
+        "front_key_plate_b"
+      ]
+    },
+    "reprint-2": {
+      "note": "PLA parts changed after reprint-1 (2026-12-11): key plate support edits, expander pocket, battery tray, lid posts, new switch bar",
+      "parts": [
+        "support",
+        "back_lid",
+        "top_switch_bar"
+      ]
     }
   }
 }
