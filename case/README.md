@@ -38,6 +38,7 @@ F=~/bin/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage
 SRC=Case-v2.before-keyplates.FCStd DST=Case-v2.before-wiring.FCStd $F freecadcmd tools/keyplates.py
 SRC=Case-v2.before-wiring.FCStd DST=Case-v2.FCStd $F freecadcmd tools/wiring.py
 DOC=Case-v2.FCStd REF=Case-v2.before-keyplates.FCStd $F freecad tools/restore_gui.py
+DOC=Case-v2.FCStd OUT=assembly/img/wiring_details.png $F freecadcmd tools/draw_fixture.py
 ```
 
 `freecadcmd` saves no GUI state, so the last step opens the GUI for a minute. It copies

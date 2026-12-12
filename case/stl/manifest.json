@@ -136,7 +136,7 @@
     "volume_mm3": 24443.966069
   },
   "support": {
-    "area_mm2": 11516.916981,
+    "area_mm2": 11358.516981,
     "bbox_mm": [
       -51.6,
       -34.920002,
@@ -147,9 +147,9 @@
     ],
     "body": "IntermediateSupport",
     "centre_of_mass": [
-      -3.758731,
-      -7.581971,
-      1.666289
+      -4.150021,
+      -7.588862,
+      1.660067
     ],
     "facets": 6194,
     "rotate_xyz_deg": [
@@ -159,15 +159,15 @@
     ],
     "solids": [
       [
-        12010.514197,
-        11516.916981
+        11893.754199,
+        11358.516981
       ]
     ],
     "tessellation": {
       "angular_deflection_deg": 5,
       "linear_deflection_mm": 0.01
     },
-    "volume_mm3": 12010.514197
+    "volume_mm3": 11893.754199
   },
   "top_key_plate": {
     "area_mm2": 2177.960646,

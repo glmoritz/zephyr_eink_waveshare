@@ -16,12 +16,14 @@
 # Support changes
 #   - old 29x24 I2C pocket and the right 3.5 mm of the battery opening filled
 #   - module pocket for the 27x21 CJMCU-2317, chip toward the lid, PCB face flush with the
-#     support underside, back face against a ceiling band; crush ribs on all four walls
-#   - through slots over both pin rows for the solder joints on the back face
+#     support underside, back face against the band between the pin rows; crush ribs on all
+#     four walls
+#   - through slots over both pin rows (7.5 / 4.6 mm wide) for the solder joints and wire
+#     stubs on the back face, which is not flat once wired; open to the air under the board
 # Lid changes
 #   - lock rib split into 3 mm posts (one per top key): wires drop between them as the lid closes
 #   - battery tray walls 2.7 mm tall with crush ribs, open at both top corners for the lead
-# Placeholders: battery 43 x 24.6 x 8.9 on 0.5 mm tape, module PCB + SOIC envelope.
+# Placeholders: battery 43 x 24.6 x 8.9 on 0.5 mm tape, module PCB + chip, 3.5 mm total.
 import os, FreeCAD as App, Part
 
 V = App.Vector
@@ -32,8 +34,11 @@ TOP_X = [19.2 + 10.8 * i for i in range(7)]
 SUP_Z0 = 5.524                      # support underside
 BAT = dict(x0=26.25, y1=-18.0, L=43.0, W=24.6, T=8.9, tape=0.5,
            clr=0.5, wall=1.2, wall_top=5.2, notch_x=5.0, notch_y=4.5, rib_w=0.8, rib_in=0.65)
+# total = measured height over the chip, back face to chip top (user, 2026-12-12). The back
+# face carries the solder joints and wire stubs, so it only rests on the band between the
+# pin rows; the slots leave >= 3.3 mm inboard of the assumed rows for fillets and row error.
 MOD = dict(x0=71.85, y0=-52.5, L=27.0, W=21.0, pcb=1.6, clr=0.4, rib_w=0.8, rib_in=0.55,
-           slot_2x10=6.0, slot_1x10=3.1, chip=(18.0, 10.3, 2.65))
+           slot_2x10=7.5, slot_1x10=4.6, chip=(18.0, 10.3), total=3.5)
 BAT_OPEN_X1 = BAT['x0'] + BAT['L'] + BAT['clr'] + 0.5          # 70.25, was 73.75
 POST_HALF = 1.5                                                 # lid posts TX +- 1.5
 
@@ -165,7 +170,8 @@ def update_placeholders(doc, asm):
         old.removeObjectsFromDocument()
         doc.removeObject('Body005')
     mx0, mx1, my0, my1 = mod_box()
-    cl, cw, ch = MOD['chip']
+    cl, cw = MOD['chip']
+    ch = MOD['total'] - MOD['pcb']
     xc, yc = (mx0 + mx1) / 2, (my0 + my1) / 2
     pcb = box(mx0, mx1, my0, my1, SUP_Z0, SUP_Z0 + MOD['pcb'])
     chip = box(xc - cl / 2, xc + cl / 2, yc - cw / 2, yc + cw / 2, SUP_Z0 - ch, SUP_Z0)

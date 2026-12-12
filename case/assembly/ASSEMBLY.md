@@ -53,8 +53,11 @@ is the hard stop.
 - **Check the MCP23017 module.**
   - A0, A1 and A2 must read 0 V and RESET must read VCC. If they float, bridge them on
     the module.
-  - Its back face (no chip) must be flat: it rests on the pocket ceiling.
-  - Nothing on the chip side may be taller than 3 mm.
+  - Measure from the back face (no chip) to the top of the tallest part on the chip side.
+    It must be 4.5 mm or less; the reference module measures 3.5 mm.
+  - The back face doesn't have to be flat once it's wired. Only a 9 mm band between the
+    two pin rows touches the support. The joints and wire ends sit in open slots over
+    the rows (see Step 6).
 - **Pre-wire the 7 top switches.** Solder a 30 AWG wire, about 15 cm long, to one
   **upper** leg of each switch. The lower legs get the GND bus later.
 
@@ -137,10 +140,14 @@ The drawing is the case seen from the back with the lid off, so USB-C is on the 
 
 - Cut every wire to the module position with about 25 mm of slack. Strip them and insert
   them from the **chip side**. Solder them on the back.
+- Trim every wire end on the back to **1.5 mm or less**. The ends point up through the
+  slots toward the board; at the USB end the USB socket is 4.2 mm above the back face.
 - If the module's A0–A2 / RESET aren't strapped, add those jumpers now.
 - Turn the module chip side toward you (toward the lid) and press it into its pocket. The
-  six crush ribs hold it, and its back rests on the ceiling band. The pin rows sit over
-  the slots. The 2×10 row faces the front keys and VCC/GND faces the USB end.
+  six crush ribs hold it, and its back rests on the band between the pin rows. The joints
+  sit in the slots (7.5 mm wide over the 2×10, 4.6 mm over the 1×10), so a blob or a bent
+  wire end there doesn't tilt it. If it won't go in square, look for solder outside the
+  rows. The chip ends up about 1.1 mm above the lid. The 2×10 row faces the front keys and VCC/GND faces the USB end.
 - Fold the slack into the gap and tape it.
 
 ### Step 7: battery and lid
@@ -185,6 +192,7 @@ The drawing is the case seen from the back with the lid off, so USB-C is on the 
 - The switches are 6×6 THT, 4.3 mm tall, and their legs are connected as described above.
 - The module layout: pins at 2.54 mm pitch, 2.07 mm from the short edges, rows 1.3 and
   3.84 mm from the long edges. On the 2×10 row, A is the outer row (from the pin order
-  given); if not, just swap the A and B wires.
+  given); if not, just swap the A and B wires. The slots leave more than 3 mm on the
+  inner side of each row, so a row that is off by up to about 2 mm still clears.
 - The key plates are designed around PETG. Flexure strain is about 0.6 % on the top keys
   and up to 1.5 % on front key 1.
