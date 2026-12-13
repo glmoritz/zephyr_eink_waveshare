@@ -87,6 +87,10 @@ def top_key_plate():
 
 # ---------------------------------------------------------------- top switch bar
 SW_SHIFT_TOP = 2.4      # top switches move toward the wall: actuator tip y -2.0 -> 0.4
+# Lead channels, as |x - key centre| (inner, outer). Legs sit at 3.05..3.95. Widened 2026-12-13
+# from (2.4, 4.15) because the legs with soldered wires are fatter than the bare legs.
+TOP_LEAD = (2.2, 4.5)
+TOP_LEAD_Z = 9.9        # channel roof; upper legs top out at z 9.27 (was 9.6)
 
 def top_switch_bar():
     parts = [box(13.6, 89.6, -9.85, 0.2, 2.65, 11.0),          # main block
@@ -98,8 +102,8 @@ def top_switch_bar():
     for x in TOP_X:
         cuts += [box(x - 4.35, x + 4.35, -0.6, 0.5, 2.0, 10.95),       # recess behind the moving cell
                  box(x - 3.25, x + 3.25, -3.9, -0.5, 2.0, 9.92),        # switch pocket, open at the bottom
-                 box(x - 4.15, x - 2.4, -10.5, -2.3, 2.0, 9.6),         # lead and wire channels
-                 box(x + 2.4, x + 4.15, -10.5, -2.3, 2.0, 9.6)]
+                 box(x - TOP_LEAD[1], x - TOP_LEAD[0], -10.5, -2.3, 2.0, TOP_LEAD_Z),  # lead and wire channels
+                 box(x + TOP_LEAD[0], x + TOP_LEAD[1], -10.5, -2.3, 2.0, TOP_LEAD_Z)]
     for c in cuts:
         bar = bar.cut(c)
     adds = [bar]
@@ -110,11 +114,14 @@ def top_switch_bar():
         adds.append(box(x - 0.3, x + 0.3, -10.0, -9.84, 3.0, 7.8))      # crush rib against the lid rib
     # GND bus groove, open at the bottom: a bare 0.5-0.6 mm tinned wire runs through every
     # lead channel just under the lower legs (z 4.07) and is soldered to them from below
-    groove = box(TOP_X[0] - 4.15, TOP_X[-1] + 4.15, -6.6, -5.6, 2.0, 4.1)
+    groove = box(TOP_X[0] - TOP_LEAD[1], TOP_X[-1] + TOP_LEAD[1], -6.6, -5.6, 2.0, 4.1)
     return fuse(adds).cut(groove).removeSplitter()
 
 # ---------------------------------------------------------------- front key plates
 FRONT_X = [8.4 + 10.8 * i for i in range(8)]
+# Front lead slots in the support, as |x - key centre| (inner, outer). Legs sit at 3.05..3.95;
+# switch body is +-3.0. Widened 2026-12-13 from (2.9, 4.4) for the soldered wire joints.
+FRONT_LEAD = (2.6, 4.7)
 FP = dict(zb=11.62, zp=12.58, za=12.10, za_short=11.98, zf=12.82, rib=0.24, stem_top=20.6,
           px=3.5, py0=-68.2, py1=-63.2, sy0=-68.4, sy1=-63.9, fillet=0.6,
           band=(-62.6, -61.6), root_y=(-62.6, -61.0), neck=0.9)
@@ -179,7 +186,8 @@ def edit_support(doc):
     sl = sup.newObject('PartDesign::Pocket', 'FrontLeadSlotShift')
     rects = []
     for x in FRONT_X:
-        rects += [(x - 4.4, x - 2.9, -68.9, -62.02), (x + 2.9, x + 4.4, -68.9, -62.02)]
+        rects += [(x - FRONT_LEAD[1], x - FRONT_LEAD[0], -68.9, -62.02),
+                  (x + FRONT_LEAD[0], x + FRONT_LEAD[1], -68.9, -62.02)]
     sl.Profile = rect_sketch(sup, 'FrontLeadSlotShiftSketch', 3.0, rects)
     sl.Type = 'ThroughAll'
     rail = sup.newObject('PartDesign::Pad', 'FrontPlateRails')

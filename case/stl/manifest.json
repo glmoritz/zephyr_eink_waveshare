@@ -136,7 +136,7 @@
     "volume_mm3": 24443.966069
   },
   "support": {
-    "area_mm2": 11358.516981,
+    "area_mm2": 11235.25301,
     "bbox_mm": [
       -51.6,
       -34.920002,
@@ -147,9 +147,9 @@
     ],
     "body": "IntermediateSupport",
     "centre_of_mass": [
-      -4.150021,
-      -7.588862,
-      1.660067
+      -4.16439,
+      -7.275911,
+      1.664844
     ],
     "facets": 6194,
     "rotate_xyz_deg": [
@@ -159,15 +159,15 @@
     ],
     "solids": [
       [
-        11893.754199,
-        11358.516981
+        11740.394243,
+        11235.25301
       ]
     ],
     "tessellation": {
       "angular_deflection_deg": 5,
       "linear_deflection_mm": 0.01
     },
-    "volume_mm3": 11893.754199
+    "volume_mm3": 11740.394243
   },
   "top_key_plate": {
     "area_mm2": 2177.960646,
@@ -204,7 +204,7 @@
     "volume_mm3": 1010.152133
   },
   "top_switch_bar": {
-    "area_mm2": 5058.429,
+    "area_mm2": 5040.369,
     "bbox_mm": [
       -42.0,
       -5.625,
@@ -215,9 +215,9 @@
     ],
     "body": "TopSwitchBar",
     "centre_of_mass": [
-      0.470609,
-      -0.900776,
-      4.602419
+      0.37385,
+      -0.776681,
+      4.661352
     ],
     "facets": 1328,
     "rotate_xyz_deg": [
@@ -227,14 +227,14 @@
     ],
     "solids": [
       [
-        4102.74445,
-        5058.429
+        3674.1152,
+        5040.369
       ]
     ],
     "tessellation": {
       "angular_deflection_deg": 5,
       "linear_deflection_mm": 0.01
     },
-    "volume_mm3": 4102.74445
+    "volume_mm3": 3674.1152
   }
 }
