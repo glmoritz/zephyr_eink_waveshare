@@ -184,14 +184,20 @@ static int parse_server_url(const char *url)
  * DNS resolution without heap — uses dns_get_addr_info() directly
  * ========================================================================= */
 
-/* Maximum addresses to collect: one AAAA + one A */
-#define LLSS_DNS_MAX_ADDRS 2
+/* Addresses kept per family, and in all. AAAA and A are asked at once and
+ * the server (Cloudflare) answers two of each: with one shared limit of two,
+ * an AAAA answer that came first took both slots, and a wake whose IPv6
+ * address was not ready yet had no IPv4 address to try (a 5 s back-off). */
+#define LLSS_DNS_MAX_PER_FAMILY 2
+#define LLSS_DNS_MAX_ADDRS      (2 * LLSS_DNS_MAX_PER_FAMILY)
 
 struct llss_dns_state {
 	struct k_sem           done;
 	struct sockaddr_storage addrs[LLSS_DNS_MAX_ADDRS];
 	socklen_t              addrlen[LLSS_DNS_MAX_ADDRS];
 	int32_t                count;
+	int32_t                count_v4;
+	int32_t                count_v6;
 };
 
 static void dns_result_cb(enum dns_resolve_status status,
@@ -200,12 +206,18 @@ static void dns_result_cb(enum dns_resolve_status status,
 {
 	struct llss_dns_state *state = user_data;
 
-	if (status == DNS_EAI_INPROGRESS && info &&
-	    state->count < LLSS_DNS_MAX_ADDRS) {
-		memcpy(&state->addrs[state->count], &info->ai_addr,
-		       info->ai_addrlen);
-		state->addrlen[state->count] = info->ai_addrlen;
-		state->count++;
+	if ((status == DNS_EAI_INPROGRESS) && (info != NULL) &&
+	    (state->count < LLSS_DNS_MAX_ADDRS)) {
+		int32_t *fam = (info->ai_family == AF_INET6) ? &state->count_v6
+							     : &state->count_v4;
+
+		if (*fam < LLSS_DNS_MAX_PER_FAMILY) {
+			memcpy(&state->addrs[state->count], &info->ai_addr,
+			       info->ai_addrlen);
+			state->addrlen[state->count] = info->ai_addrlen;
+			state->count++;
+			(*fam)++;
+		}
 	}
 
 	if (status != DNS_EAI_INPROGRESS) {
