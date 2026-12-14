@@ -109,6 +109,25 @@
         "front_key_plate_a",
         "front_key_plate_b"
       ]
+    },
+    "shell-elegoo-plaplus": {
+      "note": "outer shell only, Elegoo PLA+ white (screen face down)",
+      "profile": "bambu/X1C_0.4_ElegooPLAplus_white.config",
+      "parts": [
+        "shell"
+      ]
+    },
+    "rest-elegoo-plaplus": {
+      "note": "everything but the shell, Elegoo PLA+ white; key plates included (final key plates are PETG; PLA+ ones may crack at the flexures)",
+      "profile": "bambu/X1C_0.4_ElegooPLAplus_white.config",
+      "parts": [
+        "support",
+        "back_lid",
+        "top_switch_bar",
+        "top_key_plate",
+        "front_key_plate_a",
+        "front_key_plate_b"
+      ]
     }
   }
 }
