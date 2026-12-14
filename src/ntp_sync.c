@@ -21,6 +21,12 @@
 #include "ntp_sync.h"
 #include "system_flags.h"
 
+#if defined(CONFIG_POWER_CYCLE)
+#include "power_cycle.h"
+#endif
+
+#include <zephyr/retention/retention.h>
+
 #include <stdint.h>
 #include <time.h>
 
@@ -45,6 +51,51 @@ LOG_MODULE_REGISTER(ntp_sync, LOG_LEVEL_INF);
 #define NTP_RETRY_BACKOFF_MS 5000
 
 static const struct device *rtc_dev = DEVICE_DT_GET(DT_CHOSEN(zephyr_rtc));
+
+/* Unix seconds of the last good sync (this boot, or kept across a battery
+ * cycle sleep); 0 = none. Written by the NTP thread only. */
+static atomic_t last_sync_s;
+
+#if defined(CONFIG_POWER_CYCLE)
+#define NTP_MAX_AGE_S CONFIG_POWER_CYCLE_NTP_MAX_AGE_S
+#else
+#define NTP_MAX_AGE_S CONFIG_LLSS_NTP_SYNC_INTERVAL_S
+#endif
+
+/* The last good sync survives deep sleep and soft resets (lost on
+ * power-on, when a sync is due anyway). */
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(ntp_retention))
+#define NTP_RET DEVICE_DT_GET(DT_NODELABEL(ntp_retention))
+
+static uint32_t kept_sync_s(void)
+{
+	uint32_t s = 0U;
+
+	if (!device_is_ready(NTP_RET) || (retention_is_valid(NTP_RET) != 1) ||
+	    (retention_read(NTP_RET, 0, (uint8_t *)&s, sizeof(s)) != 0)) {
+		return 0U;
+	}
+	return s;
+}
+
+static void keep_sync_s(uint32_t s)
+{
+	if (!device_is_ready(NTP_RET) ||
+	    (retention_write(NTP_RET, 0, (const uint8_t *)&s, sizeof(s)) != 0)) {
+		LOG_WRN("NTP: sync time not kept");
+	}
+}
+#else
+static uint32_t kept_sync_s(void)
+{
+	return 0U;
+}
+
+static void keep_sync_s(uint32_t s)
+{
+	ARG_UNUSED(s);
+}
+#endif
 
 /* =========================================================================
  * DNS helper — heap-free, same pattern as llss_client
@@ -128,6 +179,40 @@ static int timespec_to_rtc(const struct timespec *ts, struct rtc_time *t)
 static int64_t rtc_to_unix(const struct rtc_time *t)
 {
 	return timeutil_timegm64((const struct tm *)t);
+}
+
+static int64_t now_ms(void)
+{
+	struct timespec ts = {0};
+
+	if (sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) != 0) {
+		return -1;
+	}
+	return ((int64_t)ts.tv_sec * MSEC_PER_SEC) + (ts.tv_nsec / NSEC_PER_MSEC);
+}
+
+/* Seconds since the last good sync; -1 = never, or no believable clock. */
+static int64_t sync_age_s(void)
+{
+	int64_t now = now_ms();
+	uint32_t last = (uint32_t)atomic_get(&last_sync_s);
+
+	if ((last == 0U) || (now < (MIN_VALID_UNIX_TIME * MSEC_PER_SEC))) {
+		return -1;
+	}
+	return MAX((now / MSEC_PER_SEC) - (int64_t)last, 0);
+}
+
+uint32_t ntp_sync_last_s(void)
+{
+	return (uint32_t)atomic_get(&last_sync_s);
+}
+
+bool ntp_sync_due(void)
+{
+	int64_t age = sync_age_s();
+
+	return (age < 0) || (age >= NTP_MAX_AGE_S);
 }
 
 static bool clock_realtime_is_valid(void)
@@ -231,11 +316,23 @@ static int do_ntp_sync_once(void)
 		}
 	}
 
-	sys_clock_settime(SYS_CLOCK_REALTIME, &tspec);
+	/* How far the clock was off (RTC restore + drift since the last
+	 * sync): the PCF85063's drift, logged on every battery-cycle sync. */
+	int64_t before = now_ms();
+	int64_t age = sync_age_s();
+	int64_t ntp_ms = ((int64_t)tspec.tv_sec * MSEC_PER_SEC) +
+			 (tspec.tv_nsec / NSEC_PER_MSEC);
 
-	LOG_INF("NTP synced: %04d-%02d-%02d %02d:%02d:%02d UTC",
+	sys_clock_settime(SYS_CLOCK_REALTIME, &tspec);
+	(void)atomic_set(&last_sync_s, (atomic_val_t)(uint32_t)tspec.tv_sec);
+	keep_sync_s((uint32_t)tspec.tv_sec);
+
+	/* "behind" > 0: the clock was slow; < 0: it was fast. age -1: none. */
+	LOG_INF("NTP synced: %04d-%02d-%02d %02d:%02d:%02d UTC, clock was %lld ms "
+		"behind, previous sync %lld s ago (-1 = none kept)",
 		rtc_t.tm_year + 1900, rtc_t.tm_mon + 1, rtc_t.tm_mday,
-		rtc_t.tm_hour, rtc_t.tm_min, rtc_t.tm_sec);
+		rtc_t.tm_hour, rtc_t.tm_min, rtc_t.tm_sec,
+		(before < 0) ? 0LL : (long long)(ntp_ms - before), (long long)age);
 	return 0;
 }
 
@@ -252,6 +349,26 @@ static void ntp_thread_fn(void *a, void *b, void *c)
 	restore_from_rtc();
 	if (clock_realtime_is_valid()) {
 		sys_flag_set(SYS_FLAG_TIME_VALID);
+	}
+
+	/* A clock synced recently enough is trusted as it is. A battery-cycle
+	 * wake asks NTP only once the sync is NTP_MAX_AGE_S old; any other boot
+	 * (USB, a button) once it is LLSS_NTP_SYNC_INTERVAL_S old. */
+	(void)atomic_set(&last_sync_s, (atomic_val_t)kept_sync_s());
+	{
+		int64_t age = sync_age_s();
+		int64_t limit = CONFIG_LLSS_NTP_SYNC_INTERVAL_S;
+
+#if defined(CONFIG_POWER_CYCLE)
+		if (power_cycle_resumed()) {
+			limit = NTP_MAX_AGE_S;
+		}
+#endif
+		if ((age >= 0) && (age < limit)) {
+			LOG_INF("NTP: last sync %lld s ago, next in %lld s",
+				(long long)age, (long long)(limit - age));
+			k_sleep(K_SECONDS(limit - age));
+		}
 	}
 
 	while (true) {

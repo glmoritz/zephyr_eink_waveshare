@@ -250,6 +250,15 @@
 				prefix = [50 46]; /* "PF" */
 				checksum = <4>;
 			};
+
+			/* Time of the last good NTP sync (ntp_sync.c) */
+			ntp_retention: retention@140 {
+				compatible = "zephyr,retention";
+				status = "okay";
+				reg = <0x140 0x10>;
+				prefix = [4e 54]; /* "NT" */
+				checksum = <4>;
+			};
 		};
 	};
 };

@@ -588,10 +588,41 @@ config POWER_CYCLE_FRAME_WAIT_MS
 	range 0 30000
 	depends on POWER_CYCLE
 	help
-	  When the last wake brought a new frame (an app that changes every
-	  minute) and this one's first poll did not, poll again every
-	  POWER_CYCLE_REPOLL_MS until this long after the first poll, then
-	  sleep. Apps that don't change every minute pay nothing.
+	  When one of the last POWER_CYCLE_FRAME_WAIT_WAKES network wakes
+	  brought a new frame (an app that changes every minute) and this
+	  one's first poll did not, poll again every POWER_CYCLE_REPOLL_MS
+	  until this long after the first poll, then sleep. An app that stops
+	  changing pays this on that many wakes, then nothing.
+
+config POWER_CYCLE_FRAME_WAIT_WAKES
+	int "Network wakes that wait for a late frame after a new one"
+	default 3
+	range 1 255
+	depends on POWER_CYCLE
+	help
+	  A poll that comes too early gets the old frame again. If that
+	  alone switched the late-frame wait off, the next wake would poll
+	  early without it, get the old frame again, and stay that way.
+
+config POWER_CYCLE_NTP_MAX_AGE_S
+	int "Battery cycle: sync the clock with NTP at least this often (s)"
+	default 43200
+	range 600 604800
+	depends on POWER_CYCLE
+	help
+	  Every wake is a cold boot that sets the clock from the PCF85063
+	  (whole seconds). The time of the last good sync is kept across
+	  sleeps; a network wake asks NTP only once it is this old, and then
+	  doesn't sleep before the sync (POWER_CYCLE_NTP_WAIT_MS at most).
+
+config POWER_CYCLE_NTP_WAIT_MS
+	int "Battery cycle: longest wait for a due NTP sync before a sleep (ms)"
+	default 15000
+	range 0 60000
+	depends on POWER_CYCLE
+	help
+	  A sync that doesn't come in time stays due: the next network wake
+	  waits for it again.
 
 config POWER_CYCLE_REPOLL_MS
 	int "Network wake: poll period while waiting for a late frame (ms)"

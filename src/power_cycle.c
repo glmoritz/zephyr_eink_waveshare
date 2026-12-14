@@ -17,6 +17,7 @@
 
 #include "deep_sleep.h"
 #include "display_thread.h"
+#include "ntp_sync.h"
 #include "power_monitor.h"
 #include "power_plan.h"
 #include "system_flags.h"
@@ -28,6 +29,9 @@ LOG_MODULE_REGISTER(power_cycle, LOG_LEVEL_INF);
 /* Poll period while waiting for the UI to settle before a sleep, ms. */
 #define SETTLE_POLL_MS 20
 
+/* Poll period while waiting for a due NTP sync before a sleep, ms. */
+#define NTP_POLL_MS 100
+
 /* What one wake leaves the next. */
 struct cycle_rec {
 	char frame_id[DISPLAY_FRAME_ID_LEN]; /* newest frame known */
@@ -37,7 +41,7 @@ struct cycle_rec {
 	uint16_t ready_ms;                   /* smoothed wake-to-first-poll, 0 = none */
 	uint8_t clock_only;                  /* the next wake skips the network */
 	uint8_t wakes_since_net;             /* clock-only wakes since the network */
-	uint8_t frame_changed;               /* the last network wake brought a frame */
+	uint8_t frame_changed;               /* network wakes left that wait for a late frame */
 	uint8_t critical;                    /* a critical-battery sleep */
 	struct power_keep power;             /* the power monitor's state */
 };
@@ -223,6 +227,23 @@ int power_cycle_sleep(const char *frame_id)
 			CONFIG_POWER_CYCLE_SETTLE_MS);
 	}
 
+	/* A clock due for NTP is synced before the sleep, on a wake with the
+	 * network; one that can't sync in time tries again at the next. */
+	if (!power_cycle_clock_only() && ntp_sync_due()) {
+		waited = 0;
+		LOG_INF("Battery cycle: the clock is due for NTP; waiting up to %d ms",
+			CONFIG_POWER_CYCLE_NTP_WAIT_MS);
+		while (ntp_sync_due() && (waited < CONFIG_POWER_CYCLE_NTP_WAIT_MS)) {
+			k_msleep(NTP_POLL_MS);
+			waited += NTP_POLL_MS;
+		}
+		if (ntp_sync_due()) {
+			LOG_WRN("Battery cycle: no NTP sync in %d ms (last %u); the next "
+				"network wake tries again",
+				CONFIG_POWER_CYCLE_NTP_WAIT_MS, ntp_sync_last_s());
+		}
+	}
+
 	(void)snprintf(rec.frame_id, sizeof(rec.frame_id), "%s",
 		       (frame_id != NULL) ? frame_id : "");
 	device_ui_saver_get(&rec.saver);
@@ -234,12 +255,21 @@ int power_cycle_sleep(const char *frame_id)
 	rec.wakes_since_net = (rec.clock_only != 0U) ? (uint8_t)(since_net + 1U) : 0U;
 
 	/* What the network wakes learned: their time to the first poll, and
-	 * whether the server's frame changes every minute. */
+	 * whether the server's frame changes every minute. A new frame gives
+	 * the next POWER_CYCLE_FRAME_WAIT_WAKES network wakes the late-frame
+	 * wait; a wake without one uses one up. One early poll (the old frame
+	 * again) must not switch the wait off for the wakes after it. */
 	ready = resumed ? boot_rec.ready_ms : 0U;
 	rec.frame_changed = resumed ? boot_rec.frame_changed : 0U;
 	if (ready_now_ms != 0U) {
 		ready = MIN(power_plan_ready_avg(ready, ready_now_ms), UINT16_MAX);
-		rec.frame_changed = (strcmp(rec.frame_id, boot_rec.frame_id) != 0) ? 1U : 0U;
+		if (strcmp(rec.frame_id, boot_rec.frame_id) != 0) {
+			rec.frame_changed = CONFIG_POWER_CYCLE_FRAME_WAIT_WAKES;
+		} else if (rec.frame_changed != 0U) {
+			rec.frame_changed--;
+		} else {
+			/* nothing learned: no wait */
+		}
 	}
 	rec.ready_ms = (uint16_t)ready;
 	lead = (rec.clock_only != 0U) ? CONFIG_POWER_CYCLE_WAKE_LEAD_MS :
@@ -257,9 +287,9 @@ int power_cycle_sleep(const char *frame_id)
 		LOG_WRN("Battery cycle: state not kept; the wake starts fresh");
 	}
 	LOG_INF("Battery cycle: sleep %u ms (lead %u ms, ready ~%u ms), next wake %s "
-		"(saver %s, frame %s%s)",
+		"(saver %s, frame %s, late-frame wait %u)",
 		rec.slept_ms, lead, ready, (rec.clock_only != 0U) ? "clock only" : "network",
 		(rec.saver.up != 0U) ? "up" : "down", rec.frame_id,
-		(rec.frame_changed != 0U) ? ", changes each minute" : "");
+		rec.frame_changed);
 	return deep_sleep_enter_ms(rec.slept_ms);
 }
