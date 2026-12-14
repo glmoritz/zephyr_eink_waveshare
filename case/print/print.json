@@ -96,6 +96,19 @@
         "back_lid",
         "top_switch_bar"
       ]
+    },
+    "all-elegoo-plaplus": {
+      "note": "the whole case on one plate in Elegoo PLA+ white, key plates included (final key plates are PETG; PLA+ ones are for fit and may crack at the flexures)",
+      "profile": "bambu/X1C_0.4_ElegooPLAplus_white.config",
+      "parts": [
+        "shell",
+        "support",
+        "back_lid",
+        "top_switch_bar",
+        "top_key_plate",
+        "front_key_plate_a",
+        "front_key_plate_b"
+      ]
     }
   }
 }
