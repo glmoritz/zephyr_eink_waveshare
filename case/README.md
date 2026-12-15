@@ -3,12 +3,17 @@
 The 3D-printed case for the e-ink display. `Case-v2.FCStd` (FreeCAD 1.1) is
 the source; everything under `stl/` and `out/` is generated from it.
 
+**Where we are and what we learned:** [JOURNAL.md](JOURNAL.md). **How to print:**
+[PRINTING.md](PRINTING.md).
+
 | Path | What |
 |---|---|
 | `Case-v2.FCStd` | The model. Edit it here, not in Nextcloud. |
 | `Case-v2.before-keyplates.FCStd` | The model before the key plates and wiring; `tools/keyplates.py` and `tools/wiring.py` build `Case-v2.FCStd` from it. |
 | `print/print.json` | Parts (FreeCAD body, print orientation, per-part Bambu settings) and plates. |
-| `print/bambu/*.config` | Bambu Studio project profiles: X1C 0.4, 0.20 mm Standard, PLA white, and PETG for the key plates (a plate can name its own `profile`). |
+| `print/bambu/*.config` | Bambu Studio project profiles: X1C 0.4, 0.20 mm Standard, PLA white, Elegoo PLA+ white, and PETG for the key plates (a plate can name its own `profile`). |
+| `print/test/` | Sliced 20 mm cube to check the printer after hotend work. |
+| `print/plates/` | Sliced plates kept with the settings that worked. Copied by hand from `out/`, so check they match the model before reusing one. |
 | `stl/` | One STL per part, oriented for printing. Generated, committed. |
 | `out/` | Bambu plates, `<plate>.3mf` sliced and ready to print. Generated, ignored. |
 | `assembly/` | Assembly guide. |
