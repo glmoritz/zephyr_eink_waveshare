@@ -199,6 +199,16 @@ config LLSS_SYSTEM_ZONE_WIDTH
 	  HLSS apps must start their top bar after it (cell 2, x 204). A
 	  multiple of 8: the glass check skips whole bytes.
 
+config LLSS_SAVER_BOARD
+	bool "Chessboard behind the screensaver's clock"
+	default y
+	help
+	  The screensaver continues the squares of the chessboard shell
+	  (case/README.md) on the glass, with a smaller clock in the middle
+	  and the date and the temperature next to it. The picture and its
+	  fonts come from scripts/saver_board.py and take about 120 KB of
+	  flash. Off: the plain clock, for any other shell.
+
 config LLSS_TLS_TAG
 	int "TLS credential sec_tag for LLSS server CA certificate"
 	default 1

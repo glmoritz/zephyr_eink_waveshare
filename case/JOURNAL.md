@@ -43,7 +43,12 @@ Firmware to do, in `boards/eink_llss_esp32_procpu.overlay`:
 The shell as a chessboard folded over the case, tilted by a knight's move (README, "The
 chessboard shell"). Same geometry, two colours. Checked in the G-code: one filament change
 per layer, pinholes in the front's first layer 0.12 mm² at most (0.33 on the white shell).
-Not printed yet. The matching screensaver is drawn but not in the firmware.
+Not printed yet.
+
+The firmware's screensaver continues the board on the glass (`CONFIG_LLSS_SAVER_BOARD`,
+README). Checked in the simulator and built for the board, not yet seen on the panel. To
+check there: the squares line up with the plastic (`TRIM_PX`), and a full refresh keeps the
+thinnest hatching lines, about 1.5 px.
 
 ### 2026-12-15: clogged hotend, cleared
 

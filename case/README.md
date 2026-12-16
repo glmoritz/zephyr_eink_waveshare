@@ -76,7 +76,9 @@ The shell can be printed in two colours as a chessboard folded over the case (pl
   `chess_pattern.py` need a new pair of whole-number steps.
 - **Light on the right:** the bottom right corner is a light square, as on a real board.
 - **Screen:** the window is the panel's active area, so pixel (px, py) is at
-  x = 3 + 0.108 px, y = -4.1 - 0.108 py in the same pattern.
+  x = 3 + 0.108 px, y = -4.1 - 0.108 py in the same pattern. The firmware's screensaver
+  draws that piece of the board behind the clock (`CONFIG_LLSS_SAVER_BOARD`). After a
+  change to `chess_pattern.py`, run `scripts/saver_board.py` too.
 - **Inlay:** the dark squares are 1.0 mm deep in the front and 0.84 mm in the walls, in one
   continuous light body. They go deeper only where a cut side shows.
 

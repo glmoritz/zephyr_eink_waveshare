@@ -42,6 +42,19 @@ target_sources(app PRIVATE
     src/sys_zone.c
 )
 
+# The screensaver's chessboard: generated files, see scripts/saver_board.py.
+if(CONFIG_LLSS_SAVER_BOARD)
+    target_sources(app PRIVATE
+        src/saver_board.c
+        src/dseg_bold_italic_160.c
+        src/dseg_halo_160.c
+        src/chicago_halo_18.c
+        src/material_halo_40.c
+    )
+    generate_inc_file_for_target(app src/saver_board.bin
+        ${ZEPHYR_BINARY_DIR}/include/generated/saver_board.bin.inc)
+endif()
+
 # Firmware update over LLSS: MCUboot (sysbuild) builds only.
 target_sources_ifdef(CONFIG_LLSS_OTA app PRIVATE src/llss_ota.c)
 

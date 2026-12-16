@@ -36,6 +36,13 @@ LV_FONT_DECLARE(dseg_bold_italic_200);
 LV_FONT_DECLARE(chicago_18);   /* Mac chrome / titles + emphasis values        */
 LV_FONT_DECLARE(geneva_14);    /* Mac body / labels / soft-keys                */
 LV_FONT_DECLARE(geneva_9);     /* dense log console                            */
+#ifdef CONFIG_LLSS_SAVER_BOARD /* scripts/saver_board.py */
+LV_FONT_DECLARE(dseg_bold_italic_160);
+LV_FONT_DECLARE(dseg_halo_160);    /* the same glyphs, grown on every side */
+LV_FONT_DECLARE(chicago_halo_18);
+LV_FONT_DECLARE(material_halo_40);
+LV_IMAGE_DECLARE(saver_board);
+#endif
 
 #include "device_ui.h"
 #include "display_thread.h"
@@ -194,11 +201,18 @@ static lv_obj_t *alm_alarm_lbl;
 
 /* Screensaver screen */
 static lv_obj_t *sav_scr;
-static lv_obj_t *sav_date_lbl;
-static lv_obj_t *sav_time_lbl;
-static lv_obj_t *sav_temp_lbl;
-static lv_obj_t *sav_net_icon;    /* connectivity glyph (hidden when online)       */
-static lv_obj_t *sav_net_lbl;     /* connectivity text  (hidden when online)       */
+/* A text over the board: the halo, the same text in white with the glyphs
+ * grown, lies under the ink and keeps the squares off it. No halo without
+ * the board (CONFIG_LLSS_SAVER_BOARD). */
+struct sav_text {
+	lv_obj_t *halo;           /* NULL: none */
+	lv_obj_t *ink;
+};
+static struct sav_text sav_date;
+static struct sav_text sav_time;
+static struct sav_text sav_temp;
+static struct sav_text sav_net_icon; /* connectivity glyph (hidden when online)    */
+static struct sav_text sav_net;      /* connectivity text  (hidden when online)    */
 static lv_obj_t *sav_banner;      /* solid-black notification bar (hidden in idle) */
 static lv_obj_t *sav_bell_lbl;    /* bell icon inside the banner                   */
 static lv_obj_t *sav_banner_lbl;  /* white knockout text inside the banner         */
@@ -766,6 +780,22 @@ static void saver_view_now(struct saver_view *v)
 	v->zone = sys_zone_shown_locked();
 }
 
+static void sav_text_set(const struct sav_text *t, const char *text)
+{
+	if (t->halo != NULL) {
+		lv_label_set_text(t->halo, text);
+	}
+	lv_label_set_text(t->ink, text);
+}
+
+static void sav_text_hide(const struct sav_text *t, bool hidden)
+{
+	if (t->halo != NULL) {
+		lv_obj_set_hidden(t->halo, hidden);
+	}
+	lv_obj_set_hidden(t->ink, hidden);
+}
+
 /* Set the saver's widgets to v. Only from v: a wake draws the same pixels. */
 static void saver_view_draw(const struct saver_view *v)
 {
@@ -783,8 +813,8 @@ static void saver_view_draw(const struct saver_view *v)
 		strncpy(time_buf, "--:--", sizeof(time_buf));
 		strncpy(date_buf, "Aguardando horario...", sizeof(date_buf));
 	}
-	lv_label_set_text(sav_date_lbl, date_buf);
-	lv_label_set_text(sav_time_lbl, time_buf);
+	sav_text_set(&sav_date, date_buf);
+	sav_text_set(&sav_time, time_buf);
 
 	if (v->have_env != 0U) {
 		char tbuf[32];
@@ -792,9 +822,9 @@ static void saver_view_draw(const struct saver_view *v)
 		snprintk(tbuf, sizeof(tbuf), "%d.%01d C    %d.%01d %%",
 			 v->t_centi / 100, abs((v->t_centi / 10) % 10),
 			 v->h_centi / 100, abs((v->h_centi / 10) % 10));
-		lv_label_set_text(sav_temp_lbl, tbuf);
+		sav_text_set(&sav_temp, tbuf);
 	} else {
-		lv_label_set_text(sav_temp_lbl, "");
+		sav_text_set(&sav_temp, "");
 	}
 
 	if (v->pending > 0U) {
@@ -829,13 +859,13 @@ static void saver_view_draw(const struct saver_view *v)
 			      net_text[v->net_msg] : NULL;
 
 	if ((net_msg != NULL) && (v->pending == 0U)) {
-		lv_label_set_text(sav_net_icon, ICON_WIFI);
-		lv_label_set_text(sav_net_lbl, net_msg);
-		lv_obj_set_hidden(sav_net_icon, false);
-		lv_obj_set_hidden(sav_net_lbl, false);
+		sav_text_set(&sav_net_icon, ICON_WIFI);
+		sav_text_set(&sav_net, net_msg);
+		sav_text_hide(&sav_net_icon, false);
+		sav_text_hide(&sav_net, false);
 	} else {
-		lv_obj_set_hidden(sav_net_icon, true);
-		lv_obj_set_hidden(sav_net_lbl, true);
+		sav_text_hide(&sav_net_icon, true);
+		sav_text_hide(&sav_net, true);
 	}
 }
 
@@ -1366,56 +1396,95 @@ static void build_alarm_scr(void)
 	lv_obj_align(alm_alarm_lbl, LV_ALIGN_BOTTOM_MID, 0, -FTR_H - 24);
 }
 
-/* Screensaver: a clean, full-bleed ambient clock (no Mac chrome) with a
- * reserved bottom notification band — a solid-black bar + bell + white text
- * shown only when frames are pending (SAVER_NOTIFIED). */
+/* The saver's layout. On the board the date and the temperature stand close
+ * to the digits, where the hatching is light (the CLOCK box of
+ * scripts/saver_board.py is drawn around them). */
+#ifdef CONFIG_LLSS_SAVER_BOARD
+#define SAV_TIME_FONT (&dseg_bold_italic_160)
+#define SAV_TIME_DY   0
+#define SAV_DATE_Y    116
+#define SAV_TEMP_DY   111
+#define SAV_ICON_DY   (-52) /* clear of the halo of the text under it */
+#define SAV_HALO(f)   (&(f))
+#else
+#define SAV_TIME_FONT (&dseg_bold_italic_200)
+#define SAV_TIME_DY   (-20)
+#define SAV_DATE_Y    56
+#define SAV_TEMP_DY   130
+#define SAV_ICON_DY   (-44)
+#define SAV_HALO(f)   NULL
+#endif
+
+static lv_obj_t *sav_label(const lv_font_t *font, lv_color_t color,
+			   lv_align_t align, int32_t dy)
+{
+	lv_obj_t *l = lv_label_create(sav_scr);
+
+	lv_obj_set_width(l, SCR_W);
+	lv_obj_set_style_text_color(l, color, 0);
+	lv_obj_set_style_text_font(l, font, 0);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	lv_label_set_text(l, "");
+	lv_obj_align(l, align, 0, dy);
+	return l;
+}
+
+/* A centred line of text, `dy` from `align`. halo: the font grown, or NULL. */
+static void sav_text_build(struct sav_text *t, const lv_font_t *font,
+			   const lv_font_t *halo, lv_align_t align, int32_t dy)
+{
+	t->halo = NULL;
+	if (halo != NULL) {
+		/* The halo's line is taller by the same amount above and
+		 * below: move it out by that much, so the baselines meet. */
+		const int32_t grown = halo->base_line - font->base_line;
+		int32_t halo_dy = dy;
+
+		if (align == LV_ALIGN_TOP_MID) {
+			halo_dy -= grown;
+		} else if (align == LV_ALIGN_BOTTOM_MID) {
+			halo_dy += grown;
+		} else {
+			/* Centred: the middle of both lines is the same. */
+		}
+		t->halo = sav_label(halo, c_paper(), align, halo_dy);
+	}
+	t->ink = sav_label(font, c_ink(), align, dy);
+}
+
+/* Screensaver: a full-bleed ambient clock (no Mac chrome), over the shell's
+ * chessboard (CONFIG_LLSS_SAVER_BOARD), with a reserved bottom notification
+ * band — a solid-black bar + bell + white text shown only when frames are
+ * pending (SAVER_NOTIFIED). */
 static void build_saver_scr(void)
 {
 	sav_scr = new_screen();
 
-	sav_date_lbl = lv_label_create(sav_scr);
-	lv_obj_set_width(sav_date_lbl, SCR_W);
-	lv_obj_set_style_text_color(sav_date_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(sav_date_lbl, &chicago_18, 0);
-	lv_obj_set_style_text_align(sav_date_lbl, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(sav_date_lbl, "-");
-	lv_obj_align(sav_date_lbl, LV_ALIGN_TOP_MID, 0, 56);
+#ifdef CONFIG_LLSS_SAVER_BOARD
+	lv_obj_t *board = lv_image_create(sav_scr);
 
-	sav_time_lbl = lv_label_create(sav_scr);
-	lv_obj_set_style_text_color(sav_time_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(sav_time_lbl, &dseg_bold_italic_200, 0);
-	lv_obj_set_style_text_letter_space(sav_time_lbl, 0, 0);
-	lv_label_set_text(sav_time_lbl, "--:--");
-	lv_obj_align(sav_time_lbl, LV_ALIGN_CENTER, 0, -20);
+	lv_image_set_src(board, &saver_board);
+	lv_obj_center(board);
+#endif
 
-	sav_temp_lbl = lv_label_create(sav_scr);
-	lv_obj_set_width(sav_temp_lbl, SCR_W);
-	lv_obj_set_style_text_color(sav_temp_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(sav_temp_lbl, &chicago_18, 0);
-	lv_obj_set_style_text_align(sav_temp_lbl, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(sav_temp_lbl, "");
-	lv_obj_align(sav_temp_lbl, LV_ALIGN_CENTER, 0, 130);
+	sav_text_build(&sav_time, SAV_TIME_FONT, SAV_HALO(dseg_halo_160),
+		       LV_ALIGN_CENTER, SAV_TIME_DY);
+	sav_text_build(&sav_date, &chicago_18, SAV_HALO(chicago_halo_18),
+		       LV_ALIGN_TOP_MID, SAV_DATE_Y);
+	sav_text_build(&sav_temp, &chicago_18, SAV_HALO(chicago_halo_18),
+		       LV_ALIGN_CENTER, SAV_TEMP_DY);
+	sav_text_set(&sav_time, "--:--");
+	sav_text_set(&sav_date, "-");
 
 	/* Connectivity status — glyph + text stacked in the bottom space, shown
 	 * only when offline (Wi-Fi or server). Hidden when online or when the
 	 * pending-frames banner owns the bottom band. */
-	sav_net_icon = lv_label_create(sav_scr);
-	lv_obj_set_width(sav_net_icon, SCR_W);
-	lv_obj_set_style_text_color(sav_net_icon, c_ink(), 0);
-	lv_obj_set_style_text_font(sav_net_icon, &material_design_40, 0);
-	lv_obj_set_style_text_align(sav_net_icon, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(sav_net_icon, "");
-	lv_obj_align(sav_net_icon, LV_ALIGN_BOTTOM_MID, 0, -44);
-	lv_obj_add_flag(sav_net_icon, LV_OBJ_FLAG_HIDDEN);
-
-	sav_net_lbl = lv_label_create(sav_scr);
-	lv_obj_set_width(sav_net_lbl, SCR_W);
-	lv_obj_set_style_text_color(sav_net_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(sav_net_lbl, &chicago_18, 0);
-	lv_obj_set_style_text_align(sav_net_lbl, LV_TEXT_ALIGN_CENTER, 0);
-	lv_label_set_text(sav_net_lbl, "");
-	lv_obj_align(sav_net_lbl, LV_ALIGN_BOTTOM_MID, 0, -12);
-	lv_obj_add_flag(sav_net_lbl, LV_OBJ_FLAG_HIDDEN);
+	sav_text_build(&sav_net_icon, &material_design_40, SAV_HALO(material_halo_40),
+		       LV_ALIGN_BOTTOM_MID, SAV_ICON_DY);
+	sav_text_build(&sav_net, &chicago_18, SAV_HALO(chicago_halo_18),
+		       LV_ALIGN_BOTTOM_MID, -12);
+	sav_text_hide(&sav_net_icon, true);
+	sav_text_hide(&sav_net, true);
 
 	/* Notification band — hidden in idle mode. */
 	sav_banner = panel(sav_scr, SCR_W, 76);
