@@ -17,6 +17,7 @@ the source; everything under `stl/` and `out/` is generated from it.
 | `stl/` | One STL per part, oriented for printing. Generated, committed. |
 | `out/` | Bambu plates, `<plate>.3mf` sliced and ready to print. Generated, ignored. |
 | `assembly/` | Assembly guide. |
+| `tools/chess_pattern.py`, `tools/chessboard.py` | The chessboard shell: the pattern's maths, and the cut into two colours (see below). |
 | `tools/` | `build.sh` runs `export_stl.py` (FreeCAD) and `make_plate.py`, then slices. |
 
 ## Regenerate
@@ -61,6 +62,36 @@ changes.
 Open `out/<plate>.3mf` in Bambu Studio, or send it to the printer as is: it
 is already sliced. The tree supports on the top caps and the ironing on the
 front caps are per-object settings in `print.json`, not in the profile.
+
+## The chessboard shell
+
+The shell can be printed in two colours as a chessboard folded over the case (plate
+`shell-chess`). The geometry is the same body, `OuterShell`; only the colour split is new.
+
+- **Tilt:** a knight's move, 2 across and 1 up (26.6°). The case is 3 knight moves long
+  and 2 wide, with 16.4 mm squares stretched by at most 3.4 %.
+- **No seams at the corners:** that size puts all four front corners on square centres,
+  and a checkerboard looks the same after a 90° turn about a square centre. So the walls
+  meet with the pattern closed. Change the case's outside and `A`, `C` in
+  `chess_pattern.py` need a new pair of whole-number steps.
+- **Light on the right:** the bottom right corner is a light square, as on a real board.
+- **Screen:** the window is the panel's active area, so pixel (px, py) is at
+  x = 3 + 0.108 px, y = -4.1 - 0.108 py in the same pattern.
+- **Inlay:** the dark squares are 1.0 mm deep in the front and 0.84 mm in the walls, in one
+  continuous light body. They go deeper only where a cut side shows.
+
+In `print.json`, a part with `"chess": [surface, colour]` is one colour of its body, and a
+plate entry `{"name", "volumes": [[part, filament], ...]}` is one object of several colours.
+The two-filament profiles come from the one-filament ones:
+
+```sh
+B=case/print/bambu
+case/tools/two_colour_profile.py $B/X1C_0.4_ElegooPLAplus_white.config $B/X1C_0.4_PLA_chess.config \
+  "Elegoo PLA+ White" "#F4F1E8" "Elegoo PLA+ Black" "#1C1C1E" \
+  bottom_shell_layers=5 only_one_wall_first_layer=1 infill_wall_overlap=40%
+case/tools/two_colour_profile.py $B/X1C_0.4_PETG.config $B/X1C_0.4_PETG_chess.config \
+  "PETG White" "#F4F1E8" "PETG Black" "#1C1C1E"
+```
 
 ## What needs a reprint?
 

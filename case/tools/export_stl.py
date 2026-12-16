@@ -15,6 +15,9 @@
 # unrelated edit. So `git diff case-print-N -- case/stl` lists exactly the
 # parts to reprint.
 #
+# A part with "chess": [surface, "dark" | "light"] is one colour of its body, cut
+# by chessboard.py. Both colours are placed by the whole body, so they line up.
+#
 # rotate_xyz_deg [x, y, z] is FreeCAD's Rotation(yaw=z, pitch=y, roll=x).
 # After the rotation, the part is centred on X/Y and its lowest point is
 # moved to Z=0.
@@ -27,6 +30,9 @@ import sys
 
 import FreeCAD as App
 import MeshPart
+
+sys.path.insert(0, os.path.join(os.environ["CASE_DIR"], "tools"))
+import chessboard  # noqa: E402
 
 ABS_TOL = 1e-4  # mm, for positions
 REL_TOL = 1e-6  # for volumes and areas
@@ -47,6 +53,7 @@ doc.recompute()
 # PartDesign bodies, plus the plain solids that tools/keyplates.py and wiring.py add
 bodies = {o.Label: o for o in doc.Objects if o.TypeId in ("PartDesign::Body", "Part::Feature")}
 failed = False
+chess_cache = {}  # (body, surface) -> {"dark": shape, "light": shape}
 
 
 def r(x):
@@ -102,19 +109,31 @@ for name, part in cfg["parts"].items():
         failed = True
         continue
     rx, ry, rz = part["rotate_xyz_deg"]
-    shape = body.Shape.copy()
-    shape.Placement = App.Placement(App.Vector(), App.Rotation(rz, ry, rx)).multiply(shape.Placement)
-    bb = shape.BoundBox
+    turn = App.Placement(App.Vector(), App.Rotation(rz, ry, rx))
+    whole = body.Shape.copy()
+    whole.Placement = turn.multiply(whole.Placement)
+    bb = whole.BoundBox
+    if "chess" in part:
+        surface, colour = part["chess"]
+        key = (part["body"], surface)
+        if key not in chess_cache:
+            chess_cache[key] = chessboard.split(body.Shape, surface)
+        shape = chess_cache[key][colour].copy()
+        shape.Placement = turn.multiply(shape.Placement)
+    else:
+        shape = whole
     shape.translate(App.Vector(-(bb.XMin + bb.XMax) / 2, -(bb.YMin + bb.YMax) / 2, -bb.ZMin))
 
     entry = {"body": part["body"], "rotate_xyz_deg": part["rotate_xyz_deg"],
              "tessellation": tess, **fingerprint(shape)}
+    if "chess" in part:
+        entry["chess"] = part["chess"]
     stl_path = os.path.join(out_dir, name + ".stl")
     old = old_manifest.get(name)
     if old is not None and os.path.exists(stl_path) and \
             same(entry, {k: v for k, v in old.items() if k != "facets"}):
         manifest[name] = old
-        print("%-15s %-20s unchanged" % (name, part["body"]))
+        print("%-23s %-20s unchanged" % (name, part["body"]))
         continue
 
     mesh = MeshPart.meshFromShape(
@@ -132,7 +151,7 @@ for name, part in cfg["parts"].items():
         manifest[name] = entry
     elif old is not None:
         manifest[name] = old
-    print("%-15s %-20s CHANGED  %6d facets  vol %9.2f mm3 (mesh %+.3f%%)%s" % (
+    print("%-23s %-20s CHANGED  %6d facets  vol %9.2f mm3 (mesh %+.3f%%)%s" % (
         name, part["body"], len(facets), shape.Volume, 100 * vol_err,
         "" if ok else "  <-- MESH CHECK FAILED, not written"))
     failed |= not ok

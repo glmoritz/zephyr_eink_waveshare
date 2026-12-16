@@ -68,6 +68,110 @@
         0
       ],
       "note": "PETG, flat on the bed, stems up (keys 3-8)"
+    },
+    "shell_chess_light": {
+      "body": "OuterShell",
+      "rotate_xyz_deg": [
+        180,
+        0,
+        0
+      ],
+      "chess": [
+        "shell",
+        "light"
+      ],
+      "note": "the shell as a folded chessboard: light body"
+    },
+    "shell_chess_dark": {
+      "body": "OuterShell",
+      "rotate_xyz_deg": [
+        180,
+        0,
+        0
+      ],
+      "chess": [
+        "shell",
+        "dark"
+      ],
+      "note": "the dark squares of shell_chess_light"
+    },
+    "top_key_plate_chess_light": {
+      "body": "TopKeyPlate",
+      "rotate_xyz_deg": [
+        90,
+        0,
+        0
+      ],
+      "chess": [
+        "top",
+        "light"
+      ],
+      "note": "PETG; the board goes on over the key tops"
+    },
+    "top_key_plate_chess_dark": {
+      "body": "TopKeyPlate",
+      "rotate_xyz_deg": [
+        90,
+        0,
+        0
+      ],
+      "chess": [
+        "top",
+        "dark"
+      ],
+      "note": "the dark squares of top_key_plate_chess_light"
+    },
+    "front_key_plate_a_chess_light": {
+      "body": "FrontKeyPlateA",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "chess": [
+        "front",
+        "light"
+      ],
+      "note": "PETG; the board goes on over the key tops"
+    },
+    "front_key_plate_a_chess_dark": {
+      "body": "FrontKeyPlateA",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "chess": [
+        "front",
+        "dark"
+      ],
+      "note": "the dark squares of front_key_plate_a_chess_light"
+    },
+    "front_key_plate_b_chess_light": {
+      "body": "FrontKeyPlateB",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "chess": [
+        "front",
+        "light"
+      ],
+      "note": "PETG; the board goes on over the key tops"
+    },
+    "front_key_plate_b_chess_dark": {
+      "body": "FrontKeyPlateB",
+      "rotate_xyz_deg": [
+        0,
+        0,
+        0
+      ],
+      "chess": [
+        "front",
+        "dark"
+      ],
+      "note": "the dark squares of front_key_plate_b_chess_light"
     }
   },
   "plates": {
@@ -127,6 +231,70 @@
         "top_key_plate",
         "front_key_plate_a",
         "front_key_plate_b"
+      ]
+    },
+    "shell-chess": {
+      "note": "outer shell as a folded chessboard, two colours, screen face down",
+      "profile": "bambu/X1C_0.4_PLA_chess.config",
+      "parts": [
+        {
+          "name": "shell_chess",
+          "volumes": [
+            [
+              "shell_chess_light",
+              1
+            ],
+            [
+              "shell_chess_dark",
+              2
+            ]
+          ]
+        }
+      ]
+    },
+    "keyplates-chess-petg": {
+      "note": "key plates whose key tops carry on the board, two colours",
+      "profile": "bambu/X1C_0.4_PETG_chess.config",
+      "parts": [
+        {
+          "name": "top_key_plate_chess",
+          "volumes": [
+            [
+              "top_key_plate_chess_light",
+              1
+            ],
+            [
+              "top_key_plate_chess_dark",
+              2
+            ]
+          ]
+        },
+        {
+          "name": "front_key_plate_a_chess",
+          "volumes": [
+            [
+              "front_key_plate_a_chess_light",
+              1
+            ],
+            [
+              "front_key_plate_a_chess_dark",
+              2
+            ]
+          ]
+        },
+        {
+          "name": "front_key_plate_b_chess",
+          "volumes": [
+            [
+              "front_key_plate_b_chess_light",
+              1
+            ],
+            [
+              "front_key_plate_b_chess_dark",
+              2
+            ]
+          ]
+        }
       ]
     }
   }

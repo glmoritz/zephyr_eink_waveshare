@@ -83,20 +83,23 @@ def fmt(x):
     return "0" if s in ("-0", "") else s
 
 
-def object_model(obj_id, uid, verts, tris, centre):
+def object_model(meshes, centre):
+    """One model file; meshes: [(object id, uuid, vertices, triangles)], one per colour."""
     cx, cy, cz = centre
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"'
            ' xmlns:BambuStudio="http://schemas.bambulab.com/package/2021"'
            ' xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">',
            ' <metadata name="BambuStudio:3mfVersion">1</metadata>',
-           ' <resources>',
-           '  <object id="%d" p:UUID="%s" type="model">' % (obj_id, uid),
-           '   <mesh>', '    <vertices>']
-    out += ['     <vertex x="%s" y="%s" z="%s"/>' % (fmt(v[0] - cx), fmt(v[1] - cy), fmt(v[2] - cz)) for v in verts]
-    out += ['    </vertices>', '    <triangles>']
-    out += ['     <triangle v1="%d" v2="%d" v3="%d"/>' % tuple(t) for t in tris]
-    out += ['    </triangles>', '   </mesh>', '  </object>', ' </resources>', ' <build/>', '</model>']
+           ' <resources>']
+    for obj_id, uid, verts, tris in meshes:
+        out += ['  <object id="%d" p:UUID="%s" type="model">' % (obj_id, uid),
+                '   <mesh>', '    <vertices>']
+        out += ['     <vertex x="%s" y="%s" z="%s"/>' % (fmt(v[0] - cx), fmt(v[1] - cy), fmt(v[2] - cz)) for v in verts]
+        out += ['    </vertices>', '    <triangles>']
+        out += ['     <triangle v1="%d" v2="%d" v3="%d"/>' % tuple(t) for t in tris]
+        out += ['    </triangles>', '   </mesh>', '  </object>']
+    out += [' </resources>', ' <build/>', '</model>']
     return "\n".join(out) + "\n"
 
 
@@ -111,40 +114,61 @@ def main():
     bed_w, bed_d = max(xs) - min(xs), max(ys) - min(ys)
 
     parts = []
-    for name in plate["parts"]:
-        verts, tris, lo, hi = read_stl(os.path.join(case_dir, "stl", name + ".stl"))
-        parts.append({"name": name, "verts": verts, "tris": tris,
+    for entry in plate["parts"]:
+        # "name", or one object of several colours: {"name": ..., "volumes": [["part", filament], ...]}
+        if isinstance(entry, str):
+            entry = {"name": entry, "volumes": [[entry, 1]]}
+        volumes, lo, hi, own = [], [1e9] * 3, [-1e9] * 3, {}
+        for name, filament in entry["volumes"]:
+            verts, tris, vlo, vhi = read_stl(os.path.join(case_dir, "stl", name + ".stl"))
+            volumes.append({"name": name, "filament": filament, "verts": verts, "tris": tris})
+            lo, hi = [min(a, b) for a, b in zip(lo, vlo)], [max(a, b) for a, b in zip(hi, vhi)]
+            own.update(cfg["parts"][name].get("bambu", {}))
+        parts.append({"name": entry["name"], "volumes": volumes,
                       "size": (hi[0] - lo[0], hi[1] - lo[1]), "height": hi[2] - lo[2],
                       "centre": tuple((lo[k] + hi[k]) / 2 for k in range(3)),
-                      "settings": cfg["parts"][name].get("bambu", {})})
+                      "settings": own})
     layout(parts, bed_w, bed_d, profile.get("bed_exclude_area", []))
 
     files = {}
     resources, build, rels, settings, instances, cuts = [], [], [], [], [], []
+    next_id = 1
     for i, p in enumerate(parts, 1):
-        mesh_id, obj_id = 2 * i - 1, 2 * i
         u = lambda tag: str(uuid.uuid5(NS, "%s/%s/%s" % (plate_name, p["name"], tag)))
         path = "3D/Objects/object_%d.model" % i
-        files[path] = object_model(mesh_id, u("mesh"), p["verts"], p["tris"], p["centre"])
+        many = len(p["volumes"]) > 1
+        for v in p["volumes"]:
+            v["id"] = next_id
+            v["tag"] = "/" + v["name"] if many else ""
+            next_id += 1
+        obj_id = next_id
+        next_id += 1
+        files[path] = object_model([(v["id"], u("mesh" + v["tag"]), v["verts"], v["tris"]) for v in p["volumes"]],
+                                   p["centre"])
         rels.append(' <Relationship Target="/%s" Id="rel-%d" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>' % (path, i))
         resources += ['  <object id="%d" p:UUID="%s" type="model">' % (obj_id, u("object")),
-                      '   <components>',
-                      '    <component p:path="/%s" objectid="%d" p:UUID="%s" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>' % (path, mesh_id, u("component")),
-                      '   </components>', '  </object>']
+                      '   <components>']
+        resources += ['    <component p:path="/%s" objectid="%d" p:UUID="%s" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+                      % (path, v["id"], u("component" + v["tag"])) for v in p["volumes"]]
+        resources += ['   </components>', '  </object>']
         build.append('  <item objectid="%d" p:UUID="%s" transform="1 0 0 0 1 0 0 0 1 %s %s %s" printable="1"/>'
                      % (obj_id, u("item"), fmt(p["pos"][0]), fmt(p["pos"][1]), fmt(p["height"] / 2)))
-        stl_name = p["name"] + ".stl"
         settings += ['  <object id="%d">' % obj_id,
-                     '    <metadata key="name" value="%s"/>' % stl_name,
-                     '    <metadata key="extruder" value="1"/>']
+                     '    <metadata key="name" value="%s"/>' % (p["name"] if many else p["name"] + ".stl"),
+                     '    <metadata key="extruder" value="%d"/>' % p["volumes"][0]["filament"]]
         settings += ['    <metadata key="%s" value="%s"/>' % kv for kv in sorted(p["settings"].items())]
-        settings += ['    <metadata face_count="%d"/>' % len(p["tris"]),
-                     '    <part id="%d" subtype="normal_part" uuid="%s">' % (mesh_id, u("part")),
-                     '      <metadata key="name" value="%s"/>' % stl_name,
-                     '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>',
-                     '      <metadata key="source_file" value="%s"/>' % stl_name,
-                     '      <mesh_stat face_count="%d" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>' % len(p["tris"]),
-                     '    </part>', '  </object>']
+        settings += ['    <metadata face_count="%d"/>' % sum(len(v["tris"]) for v in p["volumes"])]
+        for v in p["volumes"]:
+            stl_name = v["name"] + ".stl"
+            settings += ['    <part id="%d" subtype="normal_part" uuid="%s">' % (v["id"], u("part" + v["tag"])),
+                         '      <metadata key="name" value="%s"/>' % stl_name,
+                         '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>',
+                         '      <metadata key="source_file" value="%s"/>' % stl_name]
+            if many:
+                settings += ['      <metadata key="extruder" value="%d"/>' % v["filament"]]
+            settings += ['      <mesh_stat face_count="%d" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>' % len(v["tris"]),
+                         '    </part>']
+        settings += ['  </object>']
         instances += ['    <model_instance>',
                       '      <metadata key="object_id" value="%d"/>' % obj_id,
                       '      <metadata key="instance_id" value="0"/>',
@@ -177,7 +201,7 @@ def main():
          '    <metadata key="plater_name" value="%s"/>' % plate_name,
          '    <metadata key="locked" value="false"/>',
          '    <metadata key="filament_map_mode" value="Auto For Flush"/>',
-         '    <metadata key="filament_maps" value="1"/>'] + instances +
+         '    <metadata key="filament_maps" value="%s"/>' % " ".join("1" for _ in profile["filament_colour"])] + instances +
         ['  </plate>', '  <assemble>', '  </assemble>', '</config>']) + "\n"
     files["Metadata/cut_information.xml"] = (
         '<?xml version="1.0" encoding="utf-8"?>\n<objects>\n' + "\n".join(cuts) + "\n</objects>\n")

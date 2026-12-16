@@ -18,6 +18,13 @@ reasons: [JOURNAL.md](JOURNAL.md). Pipeline details: [README.md](README.md).
 | `shell-elegoo-plaplus` | Shell | Elegoo PLA+ white |
 | `rest-elegoo-plaplus` | Everything else, with key plates for a fit test | Elegoo PLA+ white |
 | `keyplates-petg` | Final key plates | Dynalabs PETG |
+| `shell-chess` | Shell as a folded chessboard | PLA, 1 light + 2 dark (AMS) |
+| `keyplates-chess-petg` | Key plates with the board on the key tops | PETG, 1 light + 2 dark (AMS) |
+
+`shell-chess` takes about 5 h and 83 g: the shell is 30 g, the rest is purge and tower from
+100 filament changes. Not printed yet. Print a short piece first: stop after about 10
+layers and check that the light squares are clean. If dark bleeds into them, raise the
+dark-to-light flush volume (600 mm³).
 
 The sliced `rest` plate is saved as `print/plates/rest_ElegooPLAplus_white.3mf`,
 with the same profile as the good test cube (model as of 989f73a).
