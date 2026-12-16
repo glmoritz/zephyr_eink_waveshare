@@ -301,6 +301,28 @@ int custom_ssd16xx_test_row(const struct device *dev, uint16_t row,
  * other value inverts it (a press-feedback stand-in). Clipped to the panel. */
 int custom_ssd16xx_test_box(const struct device *dev, uint16_t x, uint16_t y,
 			    uint16_t w, uint16_t h, uint8_t level);
+
+#if CONFIG_LLSS_DISPLAY_USE_CUSTOM_FULL_LUT
+/* Live tuning of the full-refresh waveform (`epd gc`, WAVEFORMS.md §7).
+ * Frame counts per phase; the RAM LUT is rebuilt and used by the next full.
+ * Not persisted: a reboot restores the defaults. */
+struct custom_ssd16xx_gc_cfg {
+	uint8_t flash;  /* frames per inversion-flash phase (default 8) */
+	uint8_t cycles; /* flash cycles, each W,B,W,B (default 2) */
+	uint8_t kick;   /* opposite kick before the set (default 0) */
+	uint8_t set;    /* target set frames (default 20) */
+	uint8_t settle; /* VSS settle frames (default 2) */
+	uint8_t fr;     /* frame-rate nibble (default 2) */
+	uint8_t tail;   /* reverse pulse after the set (default 0) */
+	uint8_t seq;    /* 0x22 sequence of the full (default 0xCF; 0xCC
+			 * leaves the analog rails on afterwards) */
+};
+
+int custom_ssd16xx_test_gc_set(const struct device *dev,
+			       const struct custom_ssd16xx_gc_cfg *cfg);
+void custom_ssd16xx_test_gc_get(const struct device *dev,
+				struct custom_ssd16xx_gc_cfg *cfg);
+#endif
 #endif /* CONFIG_LLSS_EPD_TEST_SHELL */
 
 #endif /* CUSTOM_SSD16XX_H */

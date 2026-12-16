@@ -917,6 +917,89 @@ static int cmd_epd_fbench(const struct shell *sh, size_t argc, char **argv)
 }
 #endif /* CONFIG_LLSS_EPD_FAST_DRIVE */
 
+#if CONFIG_LLSS_DISPLAY_USE_CUSTOM_FULL_LUT
+static void print_gc_cfg(const struct shell *sh)
+{
+	struct custom_ssd16xx_gc_cfg c;
+
+	custom_ssd16xx_test_gc_get(epd_dev, &c);
+	shell_print(sh, "gc: flash=%u cycles=%u kick=%u set=%u tail=%u settle=%u"
+		    " fr=%u seq=%02x  -> %u frames (FR2 ~22.8 ms/frame)",
+		    c.flash, c.cycles, c.kick, c.set, c.tail, c.settle, c.fr,
+		    c.seq, 4U * c.flash * c.cycles + c.kick + c.set + c.tail +
+		    c.settle);
+}
+
+/* epd gc [flash=N] [cycles=N] [kick=N] [set=N] [settle=N] [fr=N] | reset
+ * Rebuild the full-refresh waveform in RAM; `epd full` then uses it. */
+static int cmd_epd_gc(const struct shell *sh, size_t argc, char **argv)
+{
+	static const struct custom_ssd16xx_gc_cfg defaults = {
+		.flash = 8, .cycles = 2, .kick = 0, .set = 20, .settle = 2, .fr = 2,
+		.tail = 0, .seq = 0xCF,
+	};
+	struct custom_ssd16xx_gc_cfg c;
+
+	custom_ssd16xx_test_gc_get(epd_dev, &c);
+	for (size_t i = 1; i < argc; i++) {
+		char *eq = strchr(argv[i], '=');
+		long v;
+
+		if (strcmp(argv[i], "reset") == 0) {
+			c = defaults;
+			continue;
+		}
+		if (eq && strncmp(argv[i], "seq=", 4) == 0) {
+			char *end;
+
+			v = strtol(eq + 1, &end, 16);
+			if (*end != '\0' || v < 0 || v > 0xFF) {
+				shell_error(sh, "seq is hex, e.g. seq=cc");
+				return -EINVAL;
+			}
+			c.seq = v;
+			continue;
+		}
+		if (!eq || parse_long(sh, eq + 1, 0, 255, &v)) {
+			shell_error(sh, "expected key=value, got '%s'", argv[i]);
+			return -EINVAL;
+		}
+		*eq = '\0';
+		if (strcmp(argv[i], "tail") == 0) {
+			c.tail = v;
+		} else if (strcmp(argv[i], "flash") == 0) {
+			c.flash = v;
+		} else if (strcmp(argv[i], "cycles") == 0) {
+			c.cycles = v;
+		} else if (strcmp(argv[i], "kick") == 0) {
+			c.kick = v;
+		} else if (strcmp(argv[i], "set") == 0) {
+			c.set = v;
+		} else if (strcmp(argv[i], "settle") == 0) {
+			c.settle = v;
+		} else if (strcmp(argv[i], "fr") == 0) {
+			c.fr = v;
+		} else {
+			shell_error(sh, "unknown key '%s'", argv[i]);
+			return -EINVAL;
+		}
+	}
+	if (argc > 1) {
+		k_mutex_lock(&lvgl_mutex, K_FOREVER);
+		int err = custom_ssd16xx_test_gc_set(epd_dev, &c);
+
+		k_mutex_unlock(&lvgl_mutex);
+		if (err) {
+			shell_error(sh, "rejected (cycles 0..64, fr 0..15, not all zero, "
+				    "seq must have bit 2 and no 0x30 bits)");
+			return err;
+		}
+	}
+	print_gc_cfg(sh);
+	return 0;
+}
+#endif
+
 static int cmd_epd_floor(const struct shell *sh, size_t argc, char **argv)
 {
 	char *end;
@@ -969,6 +1052,11 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_epd,
 		      cmd_epd_gauntlet, 1, 1),
 	SHELL_CMD_ARG(floor, NULL, "Set auto full-refresh floor (0 = off)",
 		      cmd_epd_floor, 2, 0),
+#if CONFIG_LLSS_DISPLAY_USE_CUSTOM_FULL_LUT
+	SHELL_CMD_ARG(gc, NULL,
+		      "Full-refresh waveform: [flash=] [cycles=] [kick=] [set=] [tail=] [settle=] [fr=] [seq=hex] | reset",
+		      cmd_epd_gc, 1, 8),
+#endif
 	SHELL_CMD_ARG(press, NULL,
 		      "Local press-feedback flash, nothing sent: <btn>|clear",
 		      cmd_epd_press, 2, 0),

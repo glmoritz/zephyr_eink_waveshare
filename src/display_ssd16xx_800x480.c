@@ -75,7 +75,7 @@ LOG_MODULE_REGISTER(custom_ssd16xx_800x480, CONFIG_DISPLAY_LOG_LEVEL);
  * white row +20 white — balanced across the black<->white alternation of
  * real content, VCOM stays DC throughout.
  */
-static const uint8_t lut_gc_mode2[105] = {
+static uint8_t lut_gc_mode2[105] = { /* RAM: `epd gc` rebuilds it live */
 	/* VS: 10 group-bytes per row, 4 phases (2 bits) per byte     */
 	0x99, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* L0 black: flash, set VSH1 */
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* L1 unused */
@@ -96,7 +96,87 @@ static const uint8_t lut_gc_mode2[105] = {
 	/* Frame rate: one nibble per group; 0x2 = the old LUT's proven rate */
 	0x22, 0x22, 0x22, 0x22, 0x22,
 };
-#endif
+
+#ifdef CONFIG_LLSS_EPD_TEST_SHELL
+/* Parameters of the table above; the defaults rebuild it byte for byte. */
+static struct custom_ssd16xx_gc_cfg gc_cfg = {
+	.flash = 8, .cycles = 2, .kick = 0, .set = 20, .settle = 2, .fr = 2,
+	.tail = 0, .seq = 0xCF,
+};
+
+/*
+ * Rebuild lut_gc_mode2 from cfg (WAVEFORMS.md §7 tuning). Layout:
+ *   G0 flash: both rows (W f, B f, W f, B f) x cycles, VS 0x99, RP = cycles-1
+ *   G1 set:   kick = 0: phase A = set frames toward the target
+ *             kick > 0: phase A = kick frames AWAY from the target, phase B =
+ *                       set frames toward it (opposite kick before the set)
+ *   G2 tail = 0: phase A = settle frames at VSS
+ *      tail > 0: phase A = tail frames AWAY from the target (anti-kickback),
+ *                phase B = settle frames at VSS
+ *   VCOM stays DC. Net per row: set - kick frames toward
+ *   the target, equal and opposite for black and white rows.
+ */
+static void gc_build(const struct custom_ssd16xx_gc_cfg *c)
+{
+	uint8_t *vs_b = &lut_gc_mode2[0];   /* L0 black */
+	uint8_t *vs_w = &lut_gc_mode2[30];  /* L3 white */
+	uint8_t *tp = &lut_gc_mode2[50];
+	uint8_t frn = (uint8_t)((c->fr << 4) | c->fr);
+
+	memset(lut_gc_mode2, 0, sizeof(lut_gc_mode2));
+	if (c->cycles) {
+		vs_b[0] = 0x99;
+		vs_w[0] = 0x99;
+		tp[0] = tp[1] = tp[2] = tp[3] = c->flash;
+		tp[4] = (uint8_t)(c->cycles - 1U);
+	}
+	if (c->kick) {
+		vs_b[1] = 0x90; /* A: VSL (white kick), B: VSH1 (black set) */
+		vs_w[1] = 0x60; /* A: VSH1 (black kick), B: VSL (white set) */
+		tp[5] = c->kick;
+		tp[6] = c->set;
+	} else {
+		vs_b[1] = 0x40; /* A: VSH1 */
+		vs_w[1] = 0x80; /* A: VSL */
+		tp[5] = c->set;
+	}
+	if (c->tail) {
+		vs_b[2] = 0x80; /* A: VSL */
+		vs_w[2] = 0x40; /* A: VSH1 */
+		tp[10] = c->tail;
+		tp[11] = c->settle;
+	} else {
+		tp[10] = c->settle;
+	}
+	memset(&lut_gc_mode2[100], frn, 5);
+}
+
+int custom_ssd16xx_test_gc_set(const struct device *dev,
+			       const struct custom_ssd16xx_gc_cfg *cfg)
+{
+	ARG_UNUSED(dev);
+	if ((cfg->seq & 0x04U) == 0U || (cfg->seq & 0x30U) != 0U) {
+		return -EINVAL; /* must display, must not load OTP over our LUT */
+	}
+	if (cfg->cycles == 0U && cfg->set == 0U) {
+		return -EINVAL;
+	}
+	if (cfg->cycles > 64U || cfg->fr > 0xFU) {
+		return -EINVAL;
+	}
+	gc_cfg = *cfg;
+	gc_build(&gc_cfg);
+	return 0;
+}
+
+void custom_ssd16xx_test_gc_get(const struct device *dev,
+				struct custom_ssd16xx_gc_cfg *cfg)
+{
+	ARG_UNUSED(dev);
+	*cfg = gc_cfg;
+}
+#endif /* CONFIG_LLSS_EPD_TEST_SHELL */
+#endif /* CONFIG_LLSS_DISPLAY_USE_CUSTOM_FULL_LUT */
 
 /*
  * Retention-grade partial ("deep partial"), mode 2, transition-indexed:
@@ -676,7 +756,11 @@ static int custom_ssd16xx_do_full(const struct device *dev)
 	}
 
 	/* Display Update Control 2: 0xCF = custom LUT, display mode 2 */
+#ifdef CONFIG_LLSS_EPD_TEST_SHELL
+	tmp[0] = gc_cfg.seq;
+#else
 	tmp[0] = 0xCF;
+#endif
 #else
 	/* Display Update Control 2: 0xF7 = load real temperature + factory OTP
 	 * GC waveform, display, power down. The ghost eraser (vendor full). */
