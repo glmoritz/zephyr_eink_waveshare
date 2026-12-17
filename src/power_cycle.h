@@ -39,8 +39,13 @@ const char *power_cycle_frame_id(void);
  * slept (ms); NULL when this boot isn't a battery-cycle wake. */
 const struct saver_resume *power_cycle_saver(uint32_t *slept_ms);
 
+/* `power stay on` is set: the battery cycle neither sleeps nor skips the
+ * network (critical battery still sleeps). Persists in settings. */
+bool power_cycle_stay(void);
+int power_cycle_stay_set(bool on);
+
 /* The device should sleep now: battery, no button within the active window,
- * not critical, a clock. */
+ * not critical, a clock, no `power stay on`. */
 bool power_cycle_due(void);
 
 /*

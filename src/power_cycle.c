@@ -13,6 +13,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/retention/retention.h>
+#include <zephyr/settings/settings.h>
 #include <zephyr/sys/clock.h>
 
 #include "deep_sleep.h"
@@ -56,6 +57,51 @@ static bool resumed;              /* boot_rec is from the last cycle's sleep */
 static uint32_t ready_now_ms;     /* this wake's wake-to-first-poll, 0 = none */
 static int64_t first_poll_ms = -1; /* wall clock of this wake's first poll */
 
+/* `power stay on`: the battery cycle never sleeps (bench work on battery).
+ * Kept in settings ("power/stay") so it survives a power-off. */
+static bool stay_awake;
+static bool stay_loaded;
+
+static int stay_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	uint8_t v;
+
+	ARG_UNUSED(param);
+	if ((key == NULL) || (strcmp(key, "stay") != 0) || (len != sizeof(v))) {
+		return 0;
+	}
+	if (read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+		stay_awake = (v != 0U);
+	}
+	return 0;
+}
+
+bool power_cycle_stay(void)
+{
+	/* Lazy: settings come up in main(), after this file's SYS_INIT. */
+	if (!stay_loaded &&
+	    (settings_load_subtree_direct("power", stay_load_cb, NULL) == 0)) {
+		stay_loaded = true;
+		if (stay_awake) {
+			LOG_WRN("power stay on: the battery cycle won't sleep");
+		}
+	}
+	return stay_awake;
+}
+
+int power_cycle_stay_set(bool on)
+{
+	uint8_t v = on ? 1U : 0U;
+	int err = settings_save_one("power/stay", &v, sizeof(v));
+
+	if (err == 0) {
+		stay_awake = on;
+		stay_loaded = true;
+	}
+	return err;
+}
+
 static int power_cycle_boot(void)
 {
 	const struct device *ret = CYCLE_RET;
@@ -91,7 +137,7 @@ bool power_cycle_resumed(void)
 
 bool power_cycle_clock_only(void)
 {
-	return resumed && (boot_rec.clock_only != 0U);
+	return resumed && (boot_rec.clock_only != 0U) && !power_cycle_stay();
 }
 
 const struct power_keep *power_cycle_power_keep(uint32_t *slept_ms)
@@ -129,7 +175,8 @@ const struct saver_resume *power_cycle_saver(uint32_t *slept_ms)
 bool power_cycle_due(void)
 {
 	return (power_mode_now() == POWER_MODE_IDLE) &&
-	       ((sys_flag_get() & SYS_FLAG_TIME_VALID) != 0u);
+	       ((sys_flag_get() & SYS_FLAG_TIME_VALID) != 0u) &&
+	       !power_cycle_stay();
 }
 
 static int64_t wall_ms(void)

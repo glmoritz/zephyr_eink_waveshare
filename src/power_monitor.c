@@ -720,6 +720,35 @@ static int cmd_power_off(const struct shell *sh, size_t argc, char **argv)
 }
 #endif
 
+#if defined(CONFIG_POWER_CYCLE)
+static int cmd_power_stay(const struct shell *sh, size_t argc, char **argv)
+{
+	bool on;
+	int err;
+
+	if (argc == 1) {
+		shell_print(sh, "stay %s", power_cycle_stay() ? "on" : "off");
+		return 0;
+	}
+	if (strcmp(argv[1], "on") == 0) {
+		on = true;
+	} else if (strcmp(argv[1], "off") == 0) {
+		on = false;
+	} else {
+		shell_error(sh, "usage: power stay [on|off]");
+		return -EINVAL;
+	}
+	err = power_cycle_stay_set(on);
+	if (err != 0) {
+		shell_error(sh, "not saved: %d", err);
+		return err;
+	}
+	shell_print(sh, "stay %s (kept across power-off)%s", on ? "on" : "off",
+		    on ? ": the battery cycle won't sleep" : "");
+	return 0;
+}
+#endif
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_power,
 	SHELL_CMD_ARG(fake, NULL,
 		      "Inject a reading: fake <usb 0|1> <pct> <mv> | fake off",
@@ -730,6 +759,11 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_power,
 	SHELL_CMD_ARG(off, NULL, "Bench: power the board off at the PMIC, on "
 		      "battery only: off now (USB insert or the power key starts it)",
 		      cmd_power_off, 2, 0),
+#endif
+#if defined(CONFIG_POWER_CYCLE)
+	SHELL_CMD_ARG(stay, NULL, "Keep awake on battery (no battery-cycle sleep), "
+		      "saved across power-off: stay [on|off]",
+		      cmd_power_stay, 1, 1),
 #endif
 	SHELL_SUBCMD_SET_END);
 
