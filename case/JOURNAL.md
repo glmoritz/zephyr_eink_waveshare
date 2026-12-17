@@ -15,13 +15,12 @@ fix, commit. Then update Status.
 | Support, back lid, top switch bar | **Next:** plate `rest-elegoo-plaplus`, 1h40m, 39 g |
 | Key plates | PLA+ set on the same plate, for fit only. Final set in PETG: plate `keyplates-petg` |
 | Wiring and assembly | Not started, see [the guide](assembly/ASSEMBLY.md) |
-| Firmware key map | **To do**, see below |
+| Firmware key map | Done (2026-12-17), `boards/eink_llss_esp32_procpu.overlay` |
 
-Firmware to do, in `boards/eink_llss_esp32_procpu.overlay`:
-
-- MCP23017 `int-gpios`: GPIO4 → GPIO1. GPIO4-8 are not broken out on the board.
-- The four keys on GPIO5-8 move to the MCP23017: front keys on pins 0-7, top
-  keys on pins 8-14.
+Firmware key map: MCP23017 INT on GPIO1; front keys on port A (GPA5..GPA0 for
+keys 1-6, GPA6, GPA7), top keys on port B as wired (GPB7, GPB6, GPB5, GPB4,
+GPB2, GPB1, GPB3 for btn10..btn16; GPB0 free). Keys are named by position on
+every layer: `BTN_1..BTN_16`, no `ENTER/ESC/HL_*`.
 
 ## Decisions that still hold
 

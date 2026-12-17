@@ -1005,13 +1005,19 @@ static struct menu_key menu_key_of(enum ui_btn btn)
 	struct menu_key k = { .kind = MENU_KEY_BOTTOM, .index = 0U };
 
 	switch (btn) {
-	case UI_BTN_MENU:     k.kind = MENU_KEY_CHEVRON; k.index = 1U; break;
-	case UI_BTN_TOP2:     k.kind = MENU_KEY_TOP;     k.index = 2U; break;
-	case UI_BTN_TOP3:     k.kind = MENU_KEY_TOP;     k.index = 3U; break;
-	case UI_BTN_HL_LEFT:  k.kind = MENU_KEY_TOP;     k.index = 4U; break;
-	case UI_BTN_HL_RIGHT: k.kind = MENU_KEY_TOP;     k.index = 5U; break;
-	case UI_BTN_ENTER:    k.kind = MENU_KEY_TOP;     k.index = 6U; break;
-	case UI_BTN_ESC:      k.kind = MENU_KEY_TOP;     k.index = 7U; break;
+	case UI_BTN_MENU:
+		k.kind = MENU_KEY_CHEVRON;
+		k.index = 1U;
+		break;
+	case UI_BTN_11:
+	case UI_BTN_12:
+	case UI_BTN_13:
+	case UI_BTN_14:
+	case UI_BTN_15:
+	case UI_BTN_16:
+		k.kind = MENU_KEY_TOP;
+		k.index = (uint8_t)UI_BTN_TOP_SLOT(btn);
+		break;
 	default:
 		/* UI_BTN_1..UI_BTN_8 are 0..7 */
 		k.index = (uint8_t)((int32_t)btn - (int32_t)UI_BTN_1 + 1);

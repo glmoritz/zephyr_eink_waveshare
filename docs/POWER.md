@@ -27,7 +27,7 @@ wakes it and keeps it awake and interactive until it is idle again.
 |---|---|---|
 | AXP2101 PMIC @ I2C 0x34 | Li-ion charger; fuel gauge (voltage, state of charge, battery present); VBUS present | `charger_axp2101` (`CHARGER_PROP_ONLINE`, `_STATUS`), `fuel_gauge_axp2101` (`FUEL_GAUGE_VOLTAGE`, `_RELATIVE_STATE_OF_CHARGE`, `_PRESENT_STATE`). Already enabled in the board DT. |
 | PCF85063 RTC + coin cell | Wall-clock time through deep sleep (crystal, unlike the ESP32's RC slow clock) | `ntp_sync.c` already restores time from it at boot and writes NTP time back |
-| Direct buttons ENTER/ESC/HL_LEFT/HL_RIGHT | GPIO 5/6/7/8, all RTC GPIOs | Can wake from deep sleep (ext1) |
+| MCP23017 INT (all 15 keys since case-v2) | GPIO 1, an RTC GPIO | Can wake from deep sleep (ext1) |
 | MCP23017 (8 BTN_*) | INT on GPIO 4, an RTC GPIO | Can wake from deep sleep if interrupt-on-change is armed before sleeping |
 | PCF85063 INT1 | GPIO 45, **not** an RTC GPIO | Cannot wake from deep sleep. Not needed: the ESP32 timer handles timed wakes. |
 | AXP2101 IRQ | Not in the board DT (wiring unknown) | Without it, plugging in the charger is noticed at the next timed wake |
@@ -203,7 +203,7 @@ Work items, roughly in risk order:
 2. **RTC-RAM resume state**: last frame id, strip ids, saver state,
    attempt counters. `llss_storage.c` already reserves a resume slot.
 3. **Wake sources**:
-   - ext1 on GPIO 4–8 (all buttons, with the MCP23017 interrupt armed);
+   - ext1 on GPIO 1 (the MCP23017 INT: all keys, with the interrupt armed);
    - timer N min.
 4. **Fast WiFi**: store BSSID and channel, skip the scan. The TLS session
    cache already survives deep sleep (TLS 1.2 tickets).
@@ -483,7 +483,7 @@ two cells).
    - the TLS session and `llss_storage`'s server address cache (the wake
      still resolves DNS and runs a full TLS handshake);
    - the 30-minute floor for full refreshes.
-3. **Wake sources:** ext1 on GPIO 4–8, with the MCP23017 interrupt armed.
+3. **Wake sources:** ext1 on GPIO 1 (MCP23017 INT, all keys), with the interrupt armed.
    Kit2 has no button board yet: "mcp23017@20 device not ready" at every
    boot.
 4. **The 2.4 mA sleep floor** (board): find which part draws it.
@@ -543,7 +543,7 @@ VBUS-cut cable.
      display, settings).
 2. **No flash on wake** (item 1 below): skip the boot screen's full
    refresh on a timer or button wake and keep the panel image.
-3. Wake sources (ext1 on GPIO 4–8 with the MCP23017 interrupt armed),
+3. Wake sources (ext1 on GPIO 1, the MCP23017 INT, with the interrupt armed),
    resume state in RTC RAM, then the sleep decision in battery-idle mode.
 4. With USB unplugged: deep-sleep current of the board, charge per wake,
    then the delayed bench tests (cutoff, ESR brownout, simulated

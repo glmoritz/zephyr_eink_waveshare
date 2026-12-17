@@ -493,7 +493,7 @@ static int cmd_epd_press(const struct shell *sh, size_t argc, char **argv)
 	enum ui_btn btn = ui_btn_from_name(argv[1]);
 
 	if (btn == UI_BTN_NONE) {
-		shell_error(sh, "unknown button '%s' (1..8, ENTER, ESC, ...)", argv[1]);
+		shell_error(sh, "unknown button '%s' (1..8, 10..16, menu)", argv[1]);
 		return -EINVAL;
 	}
 	ui_press_feedback_request(btn);

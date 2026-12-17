@@ -227,9 +227,13 @@ Examples:
 ```sh
 btn press BTN_1
 btn long BTN_1
-btn press ENTER
-btn press HL_LEFT
+btn press BTN_13       # top row, cell 4 (the apps' ▶)
+b 12                   # shortcut: short press of BTN_12
+btn press menu         # BTN_10, the device-menu chevron
 ```
+
+Keys are named by position: `BTN_1..BTN_8` bottom, `BTN_10..BTN_16` top
+(`BTN_9`, top cell 0, has no key). See `src/input_events.h`.
 
 Use `btn` with no arguments to list the available subcommands.
 

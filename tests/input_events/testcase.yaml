@@ -1,0 +1,7 @@
+tests:
+  hello_eink.input_events:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: input
+    timeout: 60

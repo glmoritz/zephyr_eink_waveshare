@@ -15,7 +15,7 @@
  *   3. On the first server frame, display_frame_locked() replaces the
  *      placeholder with live server content.
  *   4. Subsequent frames update the main screen silently if device UI is
- *      open; exiting the device menu (ESC) reveals the latest frame.
+ *      open; closing the device menu reveals the latest frame.
  */
 
 #include <stdio.h>

@@ -6,50 +6,50 @@
 	gpio_keys: gpio_keys {
 		compatible = "gpio-keys";
 
-		/* Top row on MCP23017 port B (slots 1-7 of the top strip, press_feedback.c;
-		 * slot 0 has no key). Left to right: GPB7, GPB6, GPB5, GPB4, then GPB2,
-		 * GPB1, GPB3 as wired; GPB0 is free. */
-		menu_btn: menu_btn {
+		/* Top row on MCP23017 port B, top cells 1-7 (cell 0, btn9, has no key).
+		 * Left to right: GPB7, GPB6, GPB5, GPB4, then GPB2, GPB1, GPB3 as
+		 * wired; GPB0 is free. Keys are named by position (input_events.h):
+		 * zephyr,code F<n> is key btn<n>. btn10 is the device-menu chevron. */
+		btn10: btn10 {
 			gpios = <&mcp23017 15 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "MENU";
-			zephyr,code = <INPUT_KEY_MENU>;
+			label = "BTN10";
+			zephyr,code = <INPUT_KEY_F10>;
 		};
 
-		/* Slots 2 and 3: local-only, no firmware action yet. */
 		btn11: btn11 {
 			gpios = <&mcp23017 14 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN11";
-			zephyr,code = <INPUT_KEY_F1>;
+			zephyr,code = <INPUT_KEY_F11>;
 		};
 
 		btn12: btn12 {
 			gpios = <&mcp23017 13 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN12";
-			zephyr,code = <INPUT_KEY_F2>;
+			zephyr,code = <INPUT_KEY_F12>;
 		};
 
-		hl_left_btn: hl_left_btn {
+		btn13: btn13 {
 			gpios = <&mcp23017 12 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "HL_LEFT";
-			zephyr,code = <INPUT_KEY_LEFT>;
+			label = "BTN13";
+			zephyr,code = <INPUT_KEY_F13>;
 		};
 
-		hl_right_btn: hl_right_btn {
+		btn14: btn14 {
 			gpios = <&mcp23017 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "HL_RIGHT";
-			zephyr,code = <INPUT_KEY_RIGHT>;
+			label = "BTN14";
+			zephyr,code = <INPUT_KEY_F14>;
 		};
 
-		enter_btn: enter_btn {
+		btn15: btn15 {
 			gpios = <&mcp23017 9 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "ENTER";
-			zephyr,code = <INPUT_KEY_ENTER>;
+			label = "BTN15";
+			zephyr,code = <INPUT_KEY_F15>;
 		};
 
-		esc_btn: esc_btn {
+		btn16: btn16 {
 			gpios = <&mcp23017 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			label = "ESC";
-			zephyr,code = <INPUT_KEY_ESC>;
+			label = "BTN16";
+			zephyr,code = <INPUT_KEY_F16>;
 		};
 
 		/* MCP23017 buttons — 8 bottom row keys. The row is wired right to left
