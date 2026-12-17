@@ -31,39 +31,40 @@
 			zephyr,code = <INPUT_KEY_RIGHT>;
 		};
 
-		/* MCP23017 buttons — 8 bottom row keys */
+		/* MCP23017 buttons — 8 bottom row keys. The row is wired right to left
+		 * on GPA5..GPA0 for keys 1-6, then GPA6, GPA7 for keys 7-8. */
 		btn1: btn1 {
-			gpios = <&mcp23017 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN1";
 			zephyr,code = <INPUT_KEY_1>;
 		};
 
 		btn2: btn2 {
-			gpios = <&mcp23017 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN2";
 			zephyr,code = <INPUT_KEY_2>;
 		};
 
 		btn3: btn3 {
-			gpios = <&mcp23017 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN3";
 			zephyr,code = <INPUT_KEY_3>;
 		};
 
 		btn4: btn4 {
-			gpios = <&mcp23017 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN4";
 			zephyr,code = <INPUT_KEY_4>;
 		};
 
 		btn5: btn5 {
-			gpios = <&mcp23017 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN5";
 			zephyr,code = <INPUT_KEY_5>;
 		};
 
 		btn6: btn6 {
-			gpios = <&mcp23017 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			gpios = <&mcp23017 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN6";
 			zephyr,code = <INPUT_KEY_6>;
 		};
