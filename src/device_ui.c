@@ -117,6 +117,9 @@ static atomic_t active_scr = ATOMIC_INIT(SCR_MAIN);
  * saver. With active_scr it gives the menu_nav view. */
 static atomic_t menu_top = ATOMIC_INIT(0);
 
+/* The next UI flush is a full refresh (chevron long press: clear ghosting). */
+static atomic_t force_full = ATOMIC_INIT(0);
+
 /* The screen the render thread last flushed (a change is a full refresh). */
 static enum dev_screen ui_prev_scr = SCR_MAIN;
 
@@ -849,12 +852,18 @@ static void apply_view(enum menu_view view)
 	atomic_set(&active_scr, scr);
 }
 
-/* The launcher: one Mac key cap per top slot 2..7, on lv_layer_top() so it
- * covers the frame's top strip and the setup screens alike (cells on the
- * apps' grid: slot k spans x k*100+6 .. k*100+98, rows 4..48). */
+/* The launcher: one key cap per top slot 2..7, on lv_layer_top() so it
+ * covers the frame's top strip and the setup screens alike. Framed like the
+ * system zone and the HLSS top bars: a 2 px box, no shadow, on the apps'
+ * 8-cell grid (slot k spans x k*100+6 .. k*100+97, rows 4..48), Geneva 14
+ * centred in the cell. */
 #define LAUNCH_FIRST_SLOT 2
 #define LAUNCH_SLOTS      6
 #define LAUNCH_CELL_W     (SCR_W / 8)
+#define LAUNCH_GAP        6                          /* cell edge to box */
+#define LAUNCH_BOX_W      (LAUNCH_CELL_W - 8)        /* 92: gaps of 6 + 2 */
+#define LAUNCH_BOX_Y      4
+#define LAUNCH_BOX_H      45                         /* rows 4..48 */
 
 static lv_obj_t *launch_bar;                  /* the whole strip, white */
 static lv_obj_t *launch_cap[LAUNCH_SLOTS];    /* key caps, slot 2..7 */
@@ -866,6 +875,7 @@ static const char *const launch_text[LAUNCH_SLOTS] = {
 static void launcher_cap_style(int32_t i, bool shown, bool selected)
 {
 	lv_obj_set_hidden(launch_cap[i], !shown);
+	lv_obj_set_hidden(launch_lbl[i], !shown);
 	lv_obj_set_style_bg_color(launch_cap[i], selected ? c_ink() : c_paper(), 0);
 	lv_obj_set_style_text_color(launch_lbl[i], selected ? c_paper() : c_ink(), 0);
 }
@@ -1045,7 +1055,7 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
 	const enum menu_view view = current_view();
 	const struct menu_key key = menu_key_of(btn);
 	const struct menu_step step =
-		menu_nav_step(view, key, evt == UI_EVT_PRESS);
+		menu_nav_step(view, key, evt == UI_EVT_LONG_PRESS);
 
 	if (!step.consumed) {
 		return false;
@@ -1053,6 +1063,10 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
 	if (step.action == MENU_ACT_SAVER) {
 		enter_saver();
 		return true;
+	}
+	if (step.action == MENU_ACT_FULL_REFRESH) {
+		atomic_set(&force_full, 1);
+		signal_render();
 	}
 	if (step.action == MENU_ACT_SCREEN_KEY) {
 		screen_key(view, key.index);
@@ -1589,7 +1603,9 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 			ctx = (entering_saver || switched ||
 			       saver_flash_due(notified)) ? UI_CTX_SWITCH : UI_CTX_UI;
 		} else {
-			ctx = switched ? UI_CTX_SWITCH : UI_CTX_UI;
+			const bool full = atomic_cas(&force_full, 1, 0);
+
+			ctx = (switched || full) ? UI_CTX_SWITCH : UI_CTX_UI;
 		}
 
 		if ((scr == SCR_SAVER) && (power_mode_now() == POWER_MODE_MAINS)) {
@@ -1631,20 +1647,30 @@ static void build_launcher(void)
 	lv_obj_set_pos(launch_bar, x0, 0);
 	lv_obj_set_style_bg_color(launch_bar, c_paper(), 0);
 
+	const int32_t line_h = lv_font_get_line_height(&geneva_14);
+	const int32_t text_y = LAUNCH_BOX_Y + (LAUNCH_BOX_H / 2) - (line_h / 2);
+
 	for (int32_t i = 0; i < LAUNCH_SLOTS; i++) {
 		const int32_t slot = i + LAUNCH_FIRST_SLOT;
-		lv_obj_t *cap = panel(launch_bar, LAUNCH_CELL_W - 8, 45);
+		const int32_t box_x = (slot * LAUNCH_CELL_W) + LAUNCH_GAP - x0;
+		lv_obj_t *cap = panel(launch_bar, LAUNCH_BOX_W, LAUNCH_BOX_H);
 
-		lv_obj_set_pos(cap, (slot * LAUNCH_CELL_W) + 6 - x0, 4);
+		lv_obj_set_pos(cap, box_x, LAUNCH_BOX_Y);
 		lv_obj_set_style_border_width(cap, 2, 0);
 		lv_obj_set_style_border_color(cap, c_ink(), 0);
 		lv_obj_set_style_border_opa(cap, LV_OPA_COVER, 0);
 
-		lv_obj_t *l = lv_label_create(cap);
+		/* The label is the cap's sibling, the box's full width with
+		 * the text centred in it: placed by the font's line height,
+		 * not by its own measured size. */
+		lv_obj_t *l = lv_label_create(launch_bar);
 
-		lv_obj_set_style_text_font(l, &chicago_18, 0);
+		lv_obj_set_style_text_font(l, &geneva_14, 0);
+		lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_set_width(l, LAUNCH_BOX_W);
+		lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_CLIP);
+		lv_obj_set_pos(l, box_x, text_y);
 		lv_label_set_text(l, launch_text[i]);
-		lv_obj_center(l);
 		launch_cap[i] = cap;
 		launch_lbl[i] = l;
 	}

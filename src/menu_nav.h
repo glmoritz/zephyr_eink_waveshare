@@ -41,6 +41,7 @@ enum menu_action {
 	MENU_ACT_NONE = 0,
 	MENU_ACT_SAVER,      /* close the menu and show the screensaver now */
 	MENU_ACT_SCREEN_KEY, /* a bottom key on a setup screen: its own action */
+	MENU_ACT_FULL_REFRESH, /* a full refresh now, to clear ghosting */
 };
 
 struct menu_step {
@@ -56,12 +57,12 @@ struct menu_step {
 #define MENU_SLOT_SAVER 5U
 #define MENU_SLOT_ESC   7U
 
-/* A key press (press = true) or any other event of the same key (release,
- * long press) in view `view`: the next view, the action, and whether the
- * device keeps the key. Only presses act; the other events of a key the
- * device owns are kept too, so none of them reach the app. */
+/* A short press (long_press = false) or a long press of `key` in view
+ * `view`: the next view, the action, and whether the device keeps the key.
+ * A long press of the chevron is a full refresh; other long presses of a
+ * key the device owns are kept and do nothing, so none reach the app. */
 struct menu_step menu_nav_step(enum menu_view view, struct menu_key key,
-			       bool press);
+			       bool long_press);
 
 /* The device owns the top strip (the launcher is drawn). */
 bool menu_nav_owns_top(enum menu_view view);

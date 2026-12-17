@@ -46,16 +46,21 @@ static struct menu_step launch(enum menu_view view, uint8_t slot)
 }
 
 struct menu_step menu_nav_step(enum menu_view view, struct menu_key key,
-			       bool press)
+			       bool long_press)
 {
+	const bool press = !long_press;
+
 	struct menu_step s = { .next = view, .action = MENU_ACT_NONE,
 			       .consumed = true };
 
 	switch (key.kind) {
 	case MENU_KEY_CHEVRON:
-		/* Always the device's: never sent to the app. */
+		/* Always the device's: never sent to the app. A long press
+		 * clears ghosting and leaves the view as it is. */
 		if (press) {
 			s.next = (view == MENU_CLOSED) ? MENU_LAUNCHER : MENU_CLOSED;
+		} else {
+			s.action = MENU_ACT_FULL_REFRESH;
 		}
 		break;
 
