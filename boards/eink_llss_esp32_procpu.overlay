@@ -90,7 +90,7 @@
 		gpio-controller;
 		#gpio-cells = <2>;
 		ngpios = <16>;
-		int-gpios = <&gpio0 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		int-gpios = <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>; /* INT wired to GPIO1 */
 		status = "okay";
 	};
 
