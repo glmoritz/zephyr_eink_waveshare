@@ -36,6 +36,8 @@ static lv_obj_t *zone;     /* the whole zone, opaque white */
 static lv_obj_t *mark;     /* charging bolt / USB plug, left of the battery */
 static lv_obj_t *fill;     /* battery fill */
 static lv_obj_t *pct_lbl;  /* "87%" */
+static lv_obj_t *chevron;  /* down: the app's top strip; up: the device menu's */
+static bool chevron_up;
 
 /* What is drawn; pct -2 = nothing yet, so the first set always draws. */
 static struct sys_zone_state shown = { .pct = -2, .flags = 0U };
@@ -114,8 +116,8 @@ void sys_zone_init_locked(void)
 	pct_lbl = label(zone, &geneva_14, BAT_X + BAT_W + 5,
 			SLOT_W - (BAT_X + BAT_W + 5), "");
 	lv_label_set_long_mode(pct_lbl, LV_LABEL_LONG_MODE_CLIP);
-	(void)label(zone, &lv_font_montserrat_14, SLOT_W + 3, SLOT_W - 6,
-		    LV_SYMBOL_DOWN);
+	chevron = label(zone, &lv_font_montserrat_14, SLOT_W + 3, SLOT_W - 6,
+			LV_SYMBOL_DOWN);
 
 	struct sys_zone_state none = { .pct = -1, .flags = 0U };
 
@@ -155,6 +157,16 @@ bool sys_zone_set_locked(const struct sys_zone_state *st)
 	}
 	lv_obj_set_hidden(fill, w <= 0);
 	return source_changed;
+}
+
+bool sys_zone_set_chevron_locked(bool up)
+{
+	if ((chevron == NULL) || (up == chevron_up)) {
+		return false;
+	}
+	chevron_up = up;
+	lv_label_set_text(chevron, up ? LV_SYMBOL_UP : LV_SYMBOL_DOWN);
+	return true;
 }
 
 struct sys_zone_state sys_zone_shown_locked(void)

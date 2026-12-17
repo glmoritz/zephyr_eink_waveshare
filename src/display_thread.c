@@ -389,7 +389,7 @@ static bool apply_power_lock_locked(const struct pending_ui_updates *req)
 {
 	if (req->lock_on) {
 		lock_applied = true;
-		if (device_ui_is_active()) {
+		if (device_ui_is_active() || device_ui_menu_owns_top()) {
 			device_ui_show_main();
 			ui_auto_full_refresh(true); /* in case the saver owned it */
 			lv_screen_load(lvgl_main_scr);
@@ -622,7 +622,8 @@ static void glass_check_locked(void)
 #if DT_HAS_COMPAT_STATUS_OKAY(custom_ssd16xx_800x480)
 	if ((frame_img != NULL) && (frame_dsc.data != NULL) &&
 	    (atomic_get(&server_frame_visible) != 0) && !lock_applied &&
-	    !device_ui_is_active() && (shown_frame_id[0] != '\0')) {
+	    !device_ui_is_active() && !device_ui_menu_owns_top() &&
+	    (shown_frame_id[0] != '\0')) {
 		glass_matched = custom_ssd16xx_glass_is(
 			DEVICE_DT_GET(DISPLAY_NODE),
 			frame_dsc.data + LLSS_I1_PALETTE_BYTES,

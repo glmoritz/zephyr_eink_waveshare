@@ -58,12 +58,21 @@ static const struct slot_pos slot_table[UI_BTN_COUNT] = {
 	 * on { BAND_TOP, 0 } and we'd flash the (empty) slot 0 on a menu
 	 * keydown. */
 	[UI_BTN_MENU]     = { BAND_NONE, 0 },
+	/* Launcher keys: device_ui draws the launcher itself. */
+	[UI_BTN_TOP2]     = { BAND_NONE, 0 },
+	[UI_BTN_TOP3]     = { BAND_NONE, 0 },
 };
 
 /* Slots that can receive a press from the HLSS-mapped top buttons (the
  * device-local menu trigger at slot 1 doesn't show LLSS press feedback —
  * device_ui draws its own visual). */
 static const int top_usable_slots[] = { 4, 5, 6, 7 };
+
+/* A top-band slot while the device menu draws its launcher there. */
+static bool is_top_band_owned(const struct slot_pos *pos)
+{
+	return (pos->band == BAND_TOP) && device_ui_menu_owns_top();
+}
 
 static const lv_color32_t i1_palette[2] = {
 	{ .blue = 0x00, .green = 0x00, .red = 0x00, .alpha = 0xFF },
@@ -349,6 +358,12 @@ void press_feedback_show(enum ui_btn btn)
 	 * server-frame slots aren't what the user is looking at, so don't
 	 * flash one. */
 	if (device_ui_is_active()) {
+		return;
+	}
+
+	/* The device menu owns the top strip: its slots are the launcher's,
+	 * not the frame's, so the frame's top band is not what was pressed. */
+	if (is_top_band_owned(pos)) {
 		return;
 	}
 

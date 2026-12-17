@@ -25,6 +25,8 @@ static const int32_t btn_keycode[UI_BTN_COUNT] = {
 	[UI_BTN_HL_LEFT]  = INPUT_KEY_LEFT,
 	[UI_BTN_HL_RIGHT] = INPUT_KEY_RIGHT,
 	[UI_BTN_MENU]     = INPUT_KEY_MENU,
+	[UI_BTN_TOP2]     = INPUT_KEY_F1,
+	[UI_BTN_TOP3]     = INPUT_KEY_F2,
 };
 
 /* Logical button → LLSS wire name.  Indexed by enum ui_btn. */
@@ -98,7 +100,7 @@ enum ui_btn ui_btn_from_name(const char *name)
 	/* Top strip (btn9..btn16). Per the hardware contract:
 	 *   9       : no hardware — never pressable
 	 *   10/menu : LOCAL menu trigger (UI_BTN_MENU)
-	 *   11, 12  : local-only, no firmware action wired yet
+	 *   11, 12  : local-only (UI_BTN_TOP2, UI_BTN_TOP3: the menu launcher)
 	 *   13      : HL_LEFT
 	 *   14      : HL_RIGHT
 	 *   15      : ENTER
@@ -109,6 +111,12 @@ enum ui_btn ui_btn_from_name(const char *name)
 	    strcmp(name, "menu") == 0 ||
 	    strcmp(name, "BTN_10") == 0) {
 		return UI_BTN_MENU;
+	}
+	if (strcmp(name, "11") == 0 || strcmp(name, "BTN_11") == 0) {
+		return UI_BTN_TOP2;
+	}
+	if (strcmp(name, "12") == 0 || strcmp(name, "BTN_12") == 0) {
+		return UI_BTN_TOP3;
 	}
 	if (strcmp(name, "13") == 0 || strcmp(name, "BTN_13") == 0) {
 		return UI_BTN_HL_LEFT;

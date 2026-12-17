@@ -151,10 +151,10 @@ struct button_event {
 
 K_MSGQ_DEFINE(btn_queue, sizeof(struct button_event), 8, 4);
 
-/* Mapped keys = 12 (8 BTN_* + ENTER + ESC + HL_LEFT + HL_RIGHT).  Unmapped
- * codes — including the 6 IO-expander buttons reserved for device-local
- * config — never reach the slot table and are silently dropped. */
-#define KEY_SLOTS 12
+/* One slot per mapped key (enum ui_btn). Unmapped codes never reach the
+ * slot table. With fewer slots than keys, the keys pressed last after the
+ * table filled were dropped (it was 12 for 13 keys, then 15). */
+#define KEY_SLOTS UI_BTN_COUNT
 
 /* Per-key state machine.  LONG_PRESS fires from a delayable work after
  * LONG_PRESS_MS of continuous hold; release that arrives before the work
@@ -865,6 +865,14 @@ static enum app_state do_authenticate(void)
 static enum app_state do_send_input(const struct button_event *bev)
 {
 	llss_ota_note_user_activity();
+
+	if (ui_btn_llss_name(bev->btn) == NULL) {
+		/* A device-local key (menu chevron, launcher): the server has
+		 * no name for it and refuses "(null)" with HTTP 422. */
+		LOG_WRN("Button %d is device-local: not sent", (int)bev->btn);
+		ui_press_feedback_clear();
+		return STATE_POLLING;
+	}
 
 	int32_t rc = session_ensure();
 

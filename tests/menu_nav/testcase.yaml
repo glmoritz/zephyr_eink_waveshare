@@ -1,0 +1,7 @@
+tests:
+  hello_eink.menu_nav:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: ui
+    timeout: 60

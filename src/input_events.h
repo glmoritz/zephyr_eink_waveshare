@@ -32,6 +32,10 @@ enum ui_btn {
 	 * forwarded to LLSS (ui_btn_llss_name returns NULL); device_ui owns
 	 * the press and toggles the local menu overlay. */
 	UI_BTN_MENU,
+	/* btn11, btn12: top slots 2 and 3, device-local (the menu launcher).
+	 * Never forwarded to LLSS either (no wire name). */
+	UI_BTN_TOP2,
+	UI_BTN_TOP3,
 	UI_BTN_COUNT,
 };
 

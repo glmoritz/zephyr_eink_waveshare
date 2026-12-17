@@ -47,4 +47,8 @@ bool sys_zone_set_locked(const struct sys_zone_state *st);
 /* The state the zone draws now. Under lvgl_mutex. */
 struct sys_zone_state sys_zone_shown_locked(void);
 
+/* The device-menu chevron: down while the app owns the top strip, up while
+ * the device menu does. Under lvgl_mutex. True if it changed. */
+bool sys_zone_set_chevron_locked(bool up);
+
 #endif /* SYS_ZONE_H_ */

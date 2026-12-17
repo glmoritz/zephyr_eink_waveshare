@@ -22,6 +22,7 @@ target_sources(app PRIVATE
     src/shtc3_thread.c
     src/display_thread.c
     src/device_ui.c
+    src/menu_nav.c
     src/chicago_18.c
     src/geneva_14.c
     src/geneva_9.c

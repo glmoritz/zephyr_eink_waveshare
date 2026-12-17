@@ -1,17 +1,20 @@
 /*
- * Device-local UI — boot log console, network status, clock, and alarm.
+ * Device-local UI — the device menu (a launcher on the top strip), boot log
+ * console, network status, clock / timezone, and the screensaver.
  *
- * Three LVGL screen objects (log, network, clock) are created at init and
- * swapped in/out with lv_screen_load().  A dedicated low-priority thread
- * renders on signal (button press) or every 30 s (clock tick + alarm check).
+ * LVGL screen objects (log, network, clock, saver) are created at init and
+ * swapped in/out with lv_screen_load(); the launcher is an overlay on
+ * lv_layer_top() over top slots 2..7. A dedicated low-priority thread renders
+ * on signal (button press) or every 30 s (clock tick).
  *
- * Button routing contract:
- *   MAIN screen   → ENTER LONG_PRESS opens device menu; all else → LLSS
- *   Device screens → HL_LEFT/RIGHT cycles screens; ESC exits; screen-specific
- *                    BTN_* are direct context actions (no cursor navigation)
- *
- * Screen cycle: LOG ←HL_LEFT/RIGHT→ NETWORK ←HL_LEFT/RIGHT→ CLOCK
- *               ←HL_LEFT/RIGHT→ ALARM → (wrap)
+ * Button routing (menu_nav.c holds the rules and their tests):
+ *   chevron (top slot 1) → the device takes the top strip (launcher, chevron
+ *     up); the server frame stays and the bottom row still goes to LLSS.
+ *   launcher: slot 2 Registro, 3 Rede, 4 Relogio (timezone), 5 Descanso
+ *     (the screensaver now).
+ *   a setup screen owns every key: the launcher switches screens, slot 7 is
+ *     ESC, BTN_* are the screen's own actions.
+ *   chevron up, or ESC in a screen → back to the app.
  */
 
 #include <inttypes.h>
@@ -48,6 +51,7 @@ LV_IMAGE_DECLARE(saver_board);
 #include "display_thread.h"
 #include "llss_thread.h"
 #include "material_icons.h"
+#include "menu_nav.h"
 #include "power_monitor.h"
 #include "shtc3_thread.h"
 #include "system_flags.h"
@@ -81,12 +85,9 @@ static K_MUTEX_DEFINE(log_mutex);
 static char log_text_buf[LOG_TEXT_MAX + 1];
 
 /* =========================================================================
- * Alarm / timezone state
+ * Clock state: timezone and 12/24 h (the alarm went: no speaker)
  * ========================================================================= */
 
-static int32_t  alarm_hour;
-static int32_t  alarm_min;
-static bool alarm_enabled;
 static bool clock_24h = true;
 static int32_t  tz_offset;        /* display time = UTC + tz_offset hours */
 
@@ -94,7 +95,6 @@ int32_t device_ui_tz_offset_hours(void)
 {
 	return tz_offset;
 }
-static bool alarm_fired;      /* latched within the trigger minute */
 static bool settings_ready;
 static K_MUTEX_DEFINE(ui_state_mutex);
 
@@ -107,11 +107,15 @@ enum dev_screen {
 	SCR_LOG,
 	SCR_NETWORK,
 	SCR_CLOCK,
-	SCR_ALARM,
 	SCR_SAVER,
 };
 
 static atomic_t active_scr = ATOMIC_INIT(SCR_MAIN);
+
+/* The device menu owns the top strip (the launcher is up): set in the
+ * launcher and on every setup screen, clear on the app's screen and the
+ * saver. With active_scr it gives the menu_nav view. */
+static atomic_t menu_top = ATOMIC_INIT(0);
 
 /* The screen the render thread last flushed (a change is a full refresh). */
 static enum dev_screen ui_prev_scr = SCR_MAIN;
@@ -192,13 +196,6 @@ struct clock_metric_widgets {
 static struct clock_metric_widgets clk_temp_widgets;
 static struct clock_metric_widgets clk_humidity_widgets;
 
-/* Alarm screen */
-static lv_obj_t *alm_scr;
-static lv_obj_t *alm_date_lbl;
-static lv_obj_t *alm_time_lbl;
-static lv_obj_t *alm_meta_lbl;
-static lv_obj_t *alm_alarm_lbl;
-
 /* Screensaver screen */
 static lv_obj_t *sav_scr;
 /* A text over the board: the halo, the same text in white with the glyphs
@@ -244,7 +241,7 @@ static int64_t wall_minute(void)
 }
 
 /* =========================================================================
- * Settings — alarm persistence
+ * Settings — clock persistence (timezone, 12/24 h)
  * ========================================================================= */
 
 static int alarm_settings_set(const char *key, size_t len,
@@ -257,13 +254,10 @@ static int alarm_settings_set(const char *key, size_t len,
 	}
 	read_cb(cb_arg, &val, sizeof(val));
 
-	if (!strcmp(key, "hour")) {
-		alarm_hour = val;
-	} else if (!strcmp(key, "min")) {
-		alarm_min = val;
-	} else if (!strcmp(key, "enabled")) {
-		alarm_enabled = (val != 0);
-	} else if (!strcmp(key, "clock_24h")) {
+	/* "hour", "min", "enabled" were the alarm's: ignored since it went
+	 * (this version has no speaker). The subtree keeps its name so the
+	 * stored timezone and 12/24 h survive. */
+	if (!strcmp(key, "clock_24h")) {
 		clock_24h = (val != 0);
 	} else if (!strcmp(key, "tz")) {
 		tz_offset = val;
@@ -274,7 +268,7 @@ static int alarm_settings_set(const char *key, size_t len,
 SETTINGS_STATIC_HANDLER_DEFINE(device_alarm, "alarm", NULL,
 				alarm_settings_set, NULL, NULL);
 
-static void save_alarm_locked(void)
+static void save_clock_locked(void)
 {
 	/* ui_state_mutex held by caller */
 	if (!settings_ready) {
@@ -282,11 +276,8 @@ static void save_alarm_locked(void)
 	}
 	int32_t v;
 
-	v = alarm_hour;    settings_save_one("alarm/hour",    &v, sizeof(v));
-	v = alarm_min;     settings_save_one("alarm/min",     &v, sizeof(v));
-	v = alarm_enabled; settings_save_one("alarm/enabled", &v, sizeof(v));
-	v = clock_24h;     settings_save_one("alarm/clock_24h", &v, sizeof(v));
-	v = tz_offset;     settings_save_one("alarm/tz",      &v, sizeof(v));
+	v = clock_24h;     (void)settings_save_one("alarm/clock_24h", &v, sizeof(v));
+	v = tz_offset;     (void)settings_save_one("alarm/tz",        &v, sizeof(v));
 }
 
 /* =========================================================================
@@ -554,20 +545,6 @@ static void format_tz_label(char *buf, size_t len)
 	snprintf(buf, len, "UTC%+d", tz_offset);
 }
 
-static void format_alarm_line(char *buf, size_t len)
-{
-	char time_buf[8];
-	char suffix[4];
-
-	format_hhmm(alarm_hour, alarm_min, clock_24h,
-		    time_buf, sizeof(time_buf), suffix, sizeof(suffix));
-	snprintf(buf, len, "Alarme %s%s%s  %s",
-		 time_buf,
-		 suffix[0] ? " " : "",
-		 suffix,
-		 alarm_enabled ? "LIGADO" : "DESLIGADO");
-}
-
 static void update_clock_status_locked(void)
 {
 	uint32_t flags = sys_flag_get();
@@ -635,27 +612,30 @@ static void update_clock_sensor_locked(void)
 static void render_clk_locked(void)
 {
 	char time_buf[8];
-	char date_buf[48];
+	char date_buf[64];
 	char suffix[4];
+	char tz_buf[12];
 
 	struct timespec ts = {0};
 	struct tm tm      = {0};
 	bool have_time = (sys_flag_get() & SYS_FLAG_TIME_VALID) &&
 			 sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) == 0;
 
+	format_tz_label(tz_buf, sizeof(tz_buf));
 	if (have_time) {
 		time_t local = ts.tv_sec + (time_t)(tz_offset * 3600);
 
 		gmtime_r(&local, &tm);
 		format_hhmm(tm.tm_hour, tm.tm_min, clock_24h,
 			    time_buf, sizeof(time_buf), suffix, sizeof(suffix));
-		snprintf(date_buf, sizeof(date_buf), "%s, %d de %s de %d%s%s",
+		snprintk(date_buf, sizeof(date_buf), "%s, %d de %s de %d%s%s  %s",
 			 wday_name[tm.tm_wday % 7], tm.tm_mday,
 			 month_name[tm.tm_mon % 12], tm.tm_year + 1900,
-			 suffix[0] ? "  " : "", suffix);
+			 suffix[0] ? "  " : "", suffix, tz_buf);
 	} else {
 		strncpy(time_buf, "--:--", sizeof(time_buf));
-		strncpy(date_buf, "Aguardando horario...", sizeof(date_buf));
+		snprintk(date_buf, sizeof(date_buf), "Aguardando horario...  %s",
+			 tz_buf);
 	}
 
 	lv_label_set_text(clk_date_lbl,  date_buf);
@@ -663,48 +643,6 @@ static void render_clk_locked(void)
 	update_clock_status_locked();
 	update_clock_sensor_locked();
 	lv_screen_load(clk_scr);
-}
-
-static void render_alarm_locked(void)
-{
-	char time_buf[8];
-	char suffix[4];
-	char date_buf[48];
-	char meta_buf[32];
-	char alarm_buf[48];
-	char tz_buf[12];
-	struct timespec ts = {0};
-	struct tm tm = {0};
-	bool have_time = (sys_flag_get() & SYS_FLAG_TIME_VALID) &&
-			 sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) == 0;
-
-	if (have_time) {
-		time_t local = ts.tv_sec + (time_t)(tz_offset * 3600);
-
-		gmtime_r(&local, &tm);
-		format_hhmm(tm.tm_hour, tm.tm_min, clock_24h,
-			    time_buf, sizeof(time_buf), suffix, sizeof(suffix));
-		snprintf(date_buf, sizeof(date_buf), "%s, %d de %s de %d",
-			 wday_name[tm.tm_wday % 7], tm.tm_mday,
-			 month_name[tm.tm_mon % 12], tm.tm_year + 1900);
-	} else {
-		strncpy(time_buf, "--:--", sizeof(time_buf));
-		suffix[0] = '\0';
-		strncpy(date_buf, "Aguardando horario...", sizeof(date_buf));
-	}
-
-	format_tz_label(tz_buf, sizeof(tz_buf));
-	format_alarm_line(alarm_buf, sizeof(alarm_buf));
-	snprintf(meta_buf, sizeof(meta_buf), "%s  |  %s%s%s",
-		 tz_buf, clock_24h ? "24H" : "12H",
-		 suffix[0] ? "  " : "",
-		 suffix);
-
-	lv_label_set_text(alm_date_lbl, date_buf);
-	lv_label_set_text(alm_time_lbl, time_buf);
-	lv_label_set_text(alm_meta_lbl, meta_buf);
-	lv_label_set_text(alm_alarm_lbl, alarm_buf);
-	lv_screen_load(alm_scr);
 }
 
 /* True if this minute is a scheduled full-refresh "flash" mark for the saver:
@@ -876,38 +814,208 @@ static void render_saver_locked(void)
 	lv_screen_load(sav_scr);
 }
 
+/* Theme colours, defined with the layout helpers below. */
+static lv_color_t c_ink(void);
+static lv_color_t c_paper(void);
+
+/* The menu_nav view of what the device shows now. */
+static enum menu_view current_view(void)
+{
+	switch ((enum dev_screen)atomic_get(&active_scr)) {
+	case SCR_LOG:     return MENU_SCR_LOG;
+	case SCR_NETWORK: return MENU_SCR_NET;
+	case SCR_CLOCK:   return MENU_SCR_CLOCK;
+	case SCR_MAIN:
+		return (atomic_get(&menu_top) != 0) ? MENU_LAUNCHER : MENU_CLOSED;
+	case SCR_SAVER:
+	default:
+		return MENU_CLOSED;
+	}
+}
+
+static void apply_view(enum menu_view view)
+{
+	enum dev_screen scr;
+
+	switch (view) {
+	case MENU_SCR_LOG:   scr = SCR_LOG;     break;
+	case MENU_SCR_NET:   scr = SCR_NETWORK; break;
+	case MENU_SCR_CLOCK: scr = SCR_CLOCK;   break;
+	case MENU_LAUNCHER:
+	case MENU_CLOSED:
+	default:             scr = SCR_MAIN;    break;
+	}
+	atomic_set(&menu_top, menu_nav_owns_top(view) ? 1 : 0);
+	atomic_set(&active_scr, scr);
+}
+
+/* The launcher: one Mac key cap per top slot 2..7, on lv_layer_top() so it
+ * covers the frame's top strip and the setup screens alike (cells on the
+ * apps' grid: slot k spans x k*100+6 .. k*100+98, rows 4..48). */
+#define LAUNCH_FIRST_SLOT 2
+#define LAUNCH_SLOTS      6
+#define LAUNCH_CELL_W     (SCR_W / 8)
+
+static lv_obj_t *launch_bar;                  /* the whole strip, white */
+static lv_obj_t *launch_cap[LAUNCH_SLOTS];    /* key caps, slot 2..7 */
+static lv_obj_t *launch_lbl[LAUNCH_SLOTS];
+static const char *const launch_text[LAUNCH_SLOTS] = {
+	"Registro", "Rede", "Relogio", "Descanso", "", "ESC"
+};
+
+static void launcher_cap_style(int32_t i, bool shown, bool selected)
+{
+	lv_obj_set_hidden(launch_cap[i], !shown);
+	lv_obj_set_style_bg_color(launch_cap[i], selected ? c_ink() : c_paper(), 0);
+	lv_obj_set_style_text_color(launch_lbl[i], selected ? c_paper() : c_ink(), 0);
+}
+
+/* Draw the launcher for `view`: hidden while the app owns the strip; the
+ * open screen's cap inverted; ESC only on a setup screen. lvgl_mutex held. */
+static void launcher_update_locked(enum menu_view view)
+{
+	const bool up = menu_nav_owns_top(view);
+	const bool screen = menu_nav_is_screen(view);
+
+	(void)sys_zone_set_chevron_locked(up);
+	lv_obj_set_hidden(launch_bar, !up);
+	if (!up) {
+		return;
+	}
+	for (int32_t i = 0; i < LAUNCH_SLOTS; i++) {
+		const uint8_t slot = (uint8_t)(i + LAUNCH_FIRST_SLOT);
+		bool shown = (launch_text[i][0] != '\0');
+		bool selected = false;
+
+		if (slot == MENU_SLOT_ESC) {
+			shown = screen;
+		}
+		selected = ((slot == MENU_SLOT_LOG) && (view == MENU_SCR_LOG)) ||
+			   ((slot == MENU_SLOT_NET) && (view == MENU_SCR_NET)) ||
+			   ((slot == MENU_SLOT_CLOCK) && (view == MENU_SCR_CLOCK));
+		launcher_cap_style(i, shown, selected);
+	}
+}
+
 static void device_ui_render_locked(void)
 {
 	switch ((enum dev_screen)atomic_get(&active_scr)) {
 	case SCR_LOG:     render_log_locked();               break;
 	case SCR_NETWORK: render_net_locked();               break;
 	case SCR_CLOCK:   render_clk_locked();               break;
-	case SCR_ALARM:   render_alarm_locked();             break;
 	case SCR_SAVER:   render_saver_locked();             break;
 	case SCR_MAIN:    lv_screen_load(main_scr_ref);      break;
 	}
+	launcher_update_locked(current_view());
 }
 
 /* =========================================================================
  * Input handler
  * ========================================================================= */
 
-/* Adjust alarm/timezone state from a clock-screen button.  Returns true if
- * any value changed (caller persists + re-renders).  ui_state_mutex held. */
-static bool alarm_apply_btn_locked(enum ui_btn btn)
+/* Clock screen keys: timezone and 12/24 h. Returns true if a value changed
+ * (caller persists + re-renders). ui_state_mutex held. */
+static bool clock_apply_key_locked(uint8_t key)
 {
-	switch (btn) {
-	case UI_BTN_1: alarm_hour = (alarm_hour + 1) % 24;  return true;
-	case UI_BTN_2: alarm_hour = (alarm_hour + 23) % 24; return true;
-	case UI_BTN_3: alarm_min  = (alarm_min + 1) % 60;   return true;
-	case UI_BTN_4: alarm_min  = (alarm_min + 59) % 60;  return true;
-	case UI_BTN_5: alarm_enabled = !alarm_enabled;      return true;
-	case UI_BTN_6: clock_24h = !clock_24h;              return true;
-	case UI_BTN_7: if (tz_offset < 14)  { tz_offset++; return true; } break;
-	case UI_BTN_8: if (tz_offset > -12) { tz_offset--; return true; } break;
-	default: break;
+	switch (key) {
+	case 1U:
+		if (tz_offset > -12) {
+			tz_offset--;
+			return true;
+		}
+		break;
+	case 2U:
+		if (tz_offset < 14) {
+			tz_offset++;
+			return true;
+		}
+		break;
+	case 3U:
+		clock_24h = !clock_24h;
+		return true;
+	default:
+		break;
 	}
 	return false;
+}
+
+/* A bottom key on a setup screen: the screen's own action. */
+static void screen_key(enum menu_view view, uint8_t key)
+{
+	switch (view) {
+	case MENU_SCR_LOG:
+		if (key == 1U) {
+			k_mutex_lock(&log_mutex, K_FOREVER);
+			log_next  = 0;
+			log_count = 0;
+			k_mutex_unlock(&log_mutex);
+			signal_render();
+		}
+		break;
+
+	case MENU_SCR_NET:
+		if (key == 1U) {
+			/* Soft recovery: start AP without wiping credentials */
+			wifi_prov_start_ap();
+			apply_view(MENU_SCR_LOG);
+			signal_render();
+		} else if (key == 2U) {
+			/* Hard reset: wipe credentials + cold reboot */
+			device_ui_log_push("Esquecendo credenciais WiFi...");
+			wifi_prov_clear_credentials();
+			k_msleep(100);
+			sys_reboot(SYS_REBOOT_COLD);
+		} else {
+			/* no action on this key */
+		}
+		break;
+
+	case MENU_SCR_CLOCK: {
+		k_mutex_lock(&ui_state_mutex, K_FOREVER);
+		bool dirty = clock_apply_key_locked(key);
+
+		if (dirty) {
+			save_clock_locked();
+		}
+		k_mutex_unlock(&ui_state_mutex);
+		if (dirty) {
+			signal_render();
+		}
+		break;
+	}
+
+	default:
+		break;
+	}
+}
+
+/* Where a key is, for menu_nav: the chevron, a top slot, a bottom key. */
+static struct menu_key menu_key_of(enum ui_btn btn)
+{
+	struct menu_key k = { .kind = MENU_KEY_BOTTOM, .index = 0U };
+
+	switch (btn) {
+	case UI_BTN_MENU:     k.kind = MENU_KEY_CHEVRON; k.index = 1U; break;
+	case UI_BTN_TOP2:     k.kind = MENU_KEY_TOP;     k.index = 2U; break;
+	case UI_BTN_TOP3:     k.kind = MENU_KEY_TOP;     k.index = 3U; break;
+	case UI_BTN_HL_LEFT:  k.kind = MENU_KEY_TOP;     k.index = 4U; break;
+	case UI_BTN_HL_RIGHT: k.kind = MENU_KEY_TOP;     k.index = 5U; break;
+	case UI_BTN_ENTER:    k.kind = MENU_KEY_TOP;     k.index = 6U; break;
+	case UI_BTN_ESC:      k.kind = MENU_KEY_TOP;     k.index = 7U; break;
+	default:
+		/* UI_BTN_1..UI_BTN_8 are 0..7 */
+		k.index = (uint8_t)((int32_t)btn - (int32_t)UI_BTN_1 + 1);
+		break;
+	}
+	return k;
+}
+
+static void enter_saver(void)
+{
+	ui_auto_full_refresh(false);  /* the saver owns the flash cadence */
+	atomic_set(&menu_top, 0);
+	atomic_set(&active_scr, SCR_SAVER);
+	signal_render();
 }
 
 bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
@@ -925,7 +1033,7 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
 	 * NOT forwarded (the wake key just brings the device back). */
 	if (scr == SCR_SAVER) {
 		ui_auto_full_refresh(true);  /* restore the driver ghosting floor */
-		atomic_set(&active_scr, SCR_MAIN);
+		apply_view(MENU_CLOSED);
 		/* After a sleep the saver covered no frame: fetch the newest. */
 		if (!ui_has_server_frame()) {
 			llss_request_frame();
@@ -934,97 +1042,26 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt)
 		return true;
 	}
 
-	/* From the main (server) screen, only the device-menu trigger is
-	 * intercepted. btn10 (UI_BTN_MENU) is the dedicated trigger per the
-	 * btn9..btn16 contract; ENTER LONG_PRESS is now free to forward to
-	 * LLSS as a normal app event (HLSS uses it for "offer draw"). */
-	if (scr == SCR_MAIN) {
-		if (btn == UI_BTN_MENU && evt == UI_EVT_PRESS) {
-			atomic_set(&active_scr, SCR_LOG);
-			signal_render();
-			return true;
-		}
+	const enum menu_view view = current_view();
+	const struct menu_key key = menu_key_of(btn);
+	const struct menu_step step =
+		menu_nav_step(view, key, evt == UI_EVT_PRESS);
+
+	if (!step.consumed) {
 		return false;
 	}
-
-	/* Device menu is open — every button below is consumed. */
-	if (evt != UI_EVT_PRESS) {
+	if (step.action == MENU_ACT_SAVER) {
+		enter_saver();
 		return true;
 	}
-
-	/* btn10 again returns to normal behaviour. ESC keeps the same role
-	 * for users who learnt the old "escape closes the menu" muscle. */
-	if (btn == UI_BTN_ESC || btn == UI_BTN_MENU) {
-		atomic_set(&active_scr, SCR_MAIN);
+	if (step.action == MENU_ACT_SCREEN_KEY) {
+		screen_key(view, key.index);
+	}
+	if (step.next != view) {
+		apply_view(step.next);
 		signal_render();
-		return true;
 	}
-
-	/* HL_LEFT / HL_RIGHT cycle screens */
-	if (btn == UI_BTN_HL_RIGHT || btn == UI_BTN_HL_LEFT) {
-		enum dev_screen next;
-
-		if (btn == UI_BTN_HL_RIGHT) {
-			next = (scr == SCR_LOG)     ? SCR_NETWORK :
-			       (scr == SCR_NETWORK) ? SCR_CLOCK   :
-			       (scr == SCR_CLOCK)   ? SCR_ALARM   : SCR_LOG;
-		} else {
-			next = (scr == SCR_LOG)     ? SCR_ALARM   :
-			       (scr == SCR_NETWORK) ? SCR_LOG     :
-			       (scr == SCR_CLOCK)   ? SCR_NETWORK : SCR_CLOCK;
-		}
-		atomic_set(&active_scr, next);
-		signal_render();
-		return true;
-	}
-
-	/* Screen-specific context actions */
-	switch (scr) {
-	case SCR_LOG:
-		if (btn == UI_BTN_1) {
-			k_mutex_lock(&log_mutex, K_FOREVER);
-			log_next  = 0;
-			log_count = 0;
-			k_mutex_unlock(&log_mutex);
-			signal_render();
-		}
-		break;
-
-	case SCR_NETWORK:
-		if (btn == UI_BTN_1) {
-			/* Soft recovery: start AP without wiping credentials */
-			wifi_prov_start_ap();
-			atomic_set(&active_scr, SCR_LOG);
-			signal_render();
-		} else if (btn == UI_BTN_2) {
-			/* Hard reset: wipe credentials + cold reboot */
-			device_ui_log_push("Esquecendo credenciais WiFi...");
-			wifi_prov_clear_credentials();
-			k_msleep(100);
-			sys_reboot(SYS_REBOOT_COLD);
-		}
-		break;
-
-	case SCR_ALARM: {
-		k_mutex_lock(&ui_state_mutex, K_FOREVER);
-		bool dirty = alarm_apply_btn_locked(btn);
-
-		if (dirty) {
-			save_alarm_locked();
-		}
-		k_mutex_unlock(&ui_state_mutex);
-
-		if (dirty) {
-			signal_render();
-		}
-		break;
-	}
-
-	default:
-		break;
-	}
-
-	return true; /* consume all input while the device menu is open */
+	return true;
 }
 
 bool device_ui_is_active(void)
@@ -1032,36 +1069,9 @@ bool device_ui_is_active(void)
 	return (enum dev_screen)atomic_get(&active_scr) != SCR_MAIN;
 }
 
-/* =========================================================================
- * Alarm check — called from the render thread (no mutex needed for read)
- * ========================================================================= */
-
-static void check_alarm(void)
+bool device_ui_menu_owns_top(void)
 {
-	if (!alarm_enabled || !(sys_flag_get() & SYS_FLAG_TIME_VALID)) {
-		return;
-	}
-
-	struct timespec ts = {0};
-
-	if (sys_clock_gettime(SYS_CLOCK_REALTIME, &ts) != 0) {
-		return;
-	}
-
-	time_t local = ts.tv_sec + (time_t)(tz_offset * 3600);
-	struct tm tm;
-
-	gmtime_r(&local, &tm);
-
-	bool match = (tm.tm_hour == alarm_hour && tm.tm_min == alarm_min);
-
-	if (match && !alarm_fired) {
-		alarm_fired = true;
-		device_ui_log_push("*** ALARME ***");
-		LOG_WRN("Alarm fired at %02d:%02d local", alarm_hour, alarm_min);
-	} else if (!match) {
-		alarm_fired = false;
-	}
+	return atomic_get(&menu_top) != 0;
 }
 
 /* =========================================================================
@@ -1130,32 +1140,6 @@ static lv_obj_t *mac_box(lv_obj_t *parent, int32_t x, int32_t y,
 	return b;
 }
 
-/* Distinct Mac title bar (mirrors the HLSS top bar): a framed white box with a
- * Chicago title, on top cells 2..7 (x 204..794, rows 4..48) like the apps'
- * bars. Cells 0..1 belong to the system zone (sys_zone.c), which draws the
- * battery and the device-menu chevron over every screen, this one included.
- * This is the one prominent bar — the rest of the screen is plain. */
-static void build_header(lv_obj_t *scr, const char *title)
-{
-	const int32_t bx = CONFIG_LLSS_SYSTEM_ZONE_WIDTH + 4, by = 4;
-	const int32_t bw = SCR_W - 6 - bx, bh = 45;
-	lv_obj_t *bar = mac_box(scr, bx, by, bw, bh);
-
-	lv_obj_t *t = lv_label_create(bar);
-
-	lv_obj_set_style_text_color(t, c_ink(), 0);
-	lv_obj_set_style_text_font(t, &chicago_18, 0);
-	lv_label_set_text(t, title);
-	lv_obj_align(t, LV_ALIGN_LEFT_MID, 12, 0);
-
-	lv_obj_t *nav = lv_label_create(bar);
-
-	lv_obj_set_style_text_color(nav, c_gray(0x55), 0);
-	lv_obj_set_style_text_font(nav, &geneva_14, 0);
-	lv_label_set_text(nav, "<  >  screen     ESC  exit");
-	lv_obj_align(nav, LV_ALIGN_RIGHT_MID, -14, 0);
-}
-
 /* Bottom soft-key strip — a light dithered-gray band (classic Mac desktop)
  * carrying white Mac key-caps under the physical BTN_1..8.  The gray is a
  * single deterministic level; empty slots show the bare band. */
@@ -1204,7 +1188,6 @@ static void build_log_scr(void)
 	static const char *const keys[8] = { "Limpar", 0, 0, 0, 0, 0, 0, 0 };
 
 	log_scr = new_screen();
-	build_header(log_scr, "Registro");
 	build_softkeys(log_scr, keys);
 
 	log_content = lv_label_create(log_scr);
@@ -1242,7 +1225,6 @@ static void build_net_scr(void)
 	};
 
 	net_scr = new_screen();
-	build_header(net_scr, "Rede");
 	build_softkeys(net_scr, keys);
 
 	build_field(net_scr, "REDE WI-FI", CONTENT_Y + 30, &net_ssid_lbl);
@@ -1273,8 +1255,12 @@ static void build_clk_scr(void)
 	int32_t metrics_center_y;
 	int32_t metrics_icon_top;
 
+	static const char *const keys[8] = {
+		"Fuso -", "Fuso +", "12/24h", 0, 0, 0, 0, 0
+	};
+
 	clk_scr = new_screen();
-	build_header(clk_scr, "Relogio");
+	build_softkeys(clk_scr, keys);
 
 	clk_date_lbl = lv_label_create(clk_scr);
 	lv_obj_set_width(clk_date_lbl, SCR_W);
@@ -1302,7 +1288,7 @@ static void build_clk_scr(void)
 	lv_obj_align_to(clk_time_lbl, clk_time_bg_lbl, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_update_layout(clk_scr);
 	metrics_band_top = lv_obj_get_y(clk_time_lbl) + lv_obj_get_height(clk_time_lbl);
-	metrics_band_bottom = SCR_H;
+	metrics_band_bottom = SCR_H - FTR_H;
 	metrics_center_y = metrics_band_top + (metrics_band_bottom - metrics_band_top) / 2;
 
 	clk_wifi_icon_lbl = lv_label_create(clk_scr);
@@ -1358,42 +1344,6 @@ static void build_clk_scr(void)
 	lv_obj_align(clk_humidity_widgets.icon, LV_ALIGN_TOP_MID, 26, metrics_icon_top);
 	lv_obj_align_to(clk_humidity_widgets.value, clk_humidity_widgets.icon,
 			LV_ALIGN_OUT_RIGHT_MID, 8, 0);
-}
-
-static void build_alarm_scr(void)
-{
-	static const char *const keys[8] = {
-		"Hora +", "Hora -", "Min +", "Min -",
-		"Liga/Desl", "24/12", "Fuso +", "Fuso -"
-	};
-
-	alm_scr = new_screen();
-	build_header(alm_scr, "Alarme");
-	build_softkeys(alm_scr, keys);
-
-	alm_date_lbl = lv_label_create(alm_scr);
-	lv_obj_set_style_text_color(alm_date_lbl, c_gray(0x66), 0);
-	lv_obj_set_style_text_font(alm_date_lbl, &chicago_18, 0);
-	lv_label_set_text(alm_date_lbl, "-");
-	lv_obj_align(alm_date_lbl, LV_ALIGN_TOP_MID, 0, CONTENT_Y + 24);
-
-	alm_time_lbl = lv_label_create(alm_scr);
-	lv_obj_set_style_text_color(alm_time_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(alm_time_lbl, &chicago_18, 0);
-	lv_label_set_text(alm_time_lbl, "--:--");
-	lv_obj_align(alm_time_lbl, LV_ALIGN_CENTER, 0, -34);
-
-	alm_meta_lbl = lv_label_create(alm_scr);
-	lv_obj_set_style_text_color(alm_meta_lbl, c_gray(0x66), 0);
-	lv_obj_set_style_text_font(alm_meta_lbl, &geneva_14, 0);
-	lv_label_set_text(alm_meta_lbl, "UTC+0  |  24H");
-	lv_obj_align(alm_meta_lbl, LV_ALIGN_CENTER, 0, 20);
-
-	alm_alarm_lbl = lv_label_create(alm_scr);
-	lv_obj_set_style_text_color(alm_alarm_lbl, c_ink(), 0);
-	lv_obj_set_style_text_font(alm_alarm_lbl, &chicago_18, 0);
-	lv_label_set_text(alm_alarm_lbl, "Alarme --:-- LIGADO");
-	lv_obj_align(alm_alarm_lbl, LV_ALIGN_BOTTOM_MID, 0, -FTR_H - 24);
 }
 
 /* The saver's layout. On the board the date and the temperature stand close
@@ -1572,8 +1522,6 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 			evt.state = K_POLL_STATE_NOT_READY;
 		}
 
-		check_alarm();
-
 		/* A bare clock tick only needs to repaint the time-bearing screens;
 		 * other screens are static until the next input signal. */
 		enum dev_screen scr = (enum dev_screen)atomic_get(&active_scr);
@@ -1594,13 +1542,13 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 			 * arrive later while the saver is up auto-return to main to show
 			 * themselves; if still unacknowledged 10 min on, the saver re-enters
 			 * notified. */
+			atomic_set(&menu_top, 0);
 			atomic_set(&active_scr, SCR_SAVER);
 			scr = SCR_SAVER;
 			entering_saver = true;
 		}
 
-		bool is_ticking = (scr == SCR_CLOCK || scr == SCR_ALARM ||
-				   scr == SCR_SAVER);
+		bool is_ticking = (scr == SCR_CLOCK || scr == SCR_SAVER);
 
 		/* A resumed saver waits for the clock and the settings: its
 		 * first draw is a partial over the minute on the glass. */
@@ -1626,11 +1574,10 @@ static void device_ui_thread_fn(void *a, void *b, void *c)
 
 		ui_prev_scr = scr;
 
-		/* Dither only screens that use real gray (clock/alarm/saver ghost
+		/* Dither only screens that use real gray (clock/saver ghost
 		 * segments); pure-text screens stay crisp B/W since dithering
 		 * muddies small anti-aliased text. */
-		bool dither = (scr == SCR_CLOCK || scr == SCR_ALARM ||
-			       scr == SCR_SAVER);
+		bool dither = (scr == SCR_CLOCK || scr == SCR_SAVER);
 
 		enum ui_refresh_ctx ctx;
 
@@ -1676,6 +1623,34 @@ K_THREAD_DEFINE(device_ui_thread, DEVICE_UI_STACK,
 		device_ui_thread_fn, NULL, NULL, NULL,
 		DEVICE_UI_PRIORITY, 0, 0);
 
+static void build_launcher(void)
+{
+	const int32_t x0 = SYS_ZONE_W;
+
+	launch_bar = panel(lv_layer_top(), SCR_W - x0, SYS_ZONE_H);
+	lv_obj_set_pos(launch_bar, x0, 0);
+	lv_obj_set_style_bg_color(launch_bar, c_paper(), 0);
+
+	for (int32_t i = 0; i < LAUNCH_SLOTS; i++) {
+		const int32_t slot = i + LAUNCH_FIRST_SLOT;
+		lv_obj_t *cap = panel(launch_bar, LAUNCH_CELL_W - 8, 45);
+
+		lv_obj_set_pos(cap, (slot * LAUNCH_CELL_W) + 6 - x0, 4);
+		lv_obj_set_style_border_width(cap, 2, 0);
+		lv_obj_set_style_border_color(cap, c_ink(), 0);
+		lv_obj_set_style_border_opa(cap, LV_OPA_COVER, 0);
+
+		lv_obj_t *l = lv_label_create(cap);
+
+		lv_obj_set_style_text_font(l, &chicago_18, 0);
+		lv_label_set_text(l, launch_text[i]);
+		lv_obj_center(l);
+		launch_cap[i] = cap;
+		launch_lbl[i] = l;
+	}
+	launcher_update_locked(MENU_CLOSED);
+}
+
 /* =========================================================================
  * Public API
  * ========================================================================= */
@@ -1688,8 +1663,8 @@ void device_ui_init(lv_obj_t *main_scr)
 	build_log_scr();
 	build_net_scr();
 	build_clk_scr();
-	build_alarm_scr();
 	build_saver_scr();
+	build_launcher();
 
 	atomic_set(&active_scr, SCR_MAIN);
 	saver_mark_activity();   /* start the idle timer from boot, not from 0 */
@@ -1701,9 +1676,7 @@ void device_ui_force_saver(void)
 {
 	/* Test hook (`epd saver`): enter the screensaver immediately instead
 	 * of waiting out SAVER_IDLE_TIMEOUT_S. Mirrors the idle-fallback path. */
-	ui_auto_full_refresh(false);
-	atomic_set(&active_scr, SCR_SAVER);
-	signal_render();
+	enter_saver();
 }
 #endif
 
@@ -1714,9 +1687,10 @@ void device_ui_request_render(void)
 
 void device_ui_show_main(void)
 {
-	/* Called with lvgl_mutex held by the display thread.
-	 * Just update the atomic; the caller loads the screen itself. */
-	atomic_set(&active_scr, SCR_MAIN);
+	/* Called with lvgl_mutex held by the display thread: the caller loads
+	 * the screen itself. The menu closes with it. */
+	apply_view(MENU_CLOSED);
+	launcher_update_locked(MENU_CLOSED);
 }
 
 bool device_ui_note_server_frame(void)
@@ -1735,7 +1709,7 @@ bool device_ui_note_server_frame(void)
 	if ((enum dev_screen)atomic_get(&active_scr) == SCR_SAVER) {
 		/* Auto-return: leave the screensaver to show the new frame. */
 		ui_auto_full_refresh(true);   /* restore the driver ghosting floor */
-		atomic_set(&active_scr, SCR_MAIN);
+		apply_view(MENU_CLOSED);
 		return true;
 	}
 	return false;

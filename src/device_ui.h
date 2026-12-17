@@ -8,16 +8,14 @@
 #include "sys_zone.h"
 
 /*
- * Device-local UI — boot log console, network status, clock, and alarm.
+ * Device-local UI — the device menu, boot log console, network status,
+ * clock / timezone, and the screensaver. See device_ui.c and menu_nav.h.
  *
- * Four LVGL screens (log, network, clock, alarm) live alongside the server-frame
- * screen.  Button routing: enqueue_event() in llss_thread calls
+ * Button routing: enqueue_event() in llss_thread calls
  * device_ui_handle_input() first; returning true means "consumed, do not
- * forward to the LLSS server."
- *
- * Trigger: ENTER LONG_PRESS from the main (server) screen opens the log.
- * ESC returns to main.  HL_LEFT / HL_RIGHT cycle
- * log → network → clock → alarm → log.
+ * forward to the LLSS server." The chevron (top slot 1) opens the launcher on
+ * the top strip; its slots open the setup screens; the chevron again, or ESC
+ * on a screen, returns to the app.
  */
 
 /**
@@ -49,6 +47,12 @@ bool device_ui_handle_input(enum ui_btn btn, enum ui_evt evt);
  * Returns true while any device-local screen is active (not the main screen).
  */
 bool device_ui_is_active(void);
+
+/**
+ * Returns true while the device menu owns the top strip (the launcher is
+ * drawn over it, on the main screen too): the frame's top band is hidden.
+ */
+bool device_ui_menu_owns_top(void);
 
 /**
  * Switch the active screen back to main (server frame).
