@@ -76,6 +76,15 @@ const char *wifi_prov_get_saved_ssid(void)
 	return SIM_SSID;
 }
 
+int wifi_prov_saved_count(void)
+{
+	return 1;
+}
+
+void wifi_prov_network_unusable(void)
+{
+}
+
 const char *wifi_prov_get_ap_ssid(void)
 {
 	return "";

@@ -47,3 +47,38 @@ config WIFI_PROV_AP_RETRY_S
 	  closes it this often to try the saved network once, and reopens it
 	  if that fails. The radio cannot run the AP and the station at the
 	  same time, so the AP is down for the length of one attempt.
+
+config WIFI_PROV_SAVED_NETWORKS
+	int "Number of WiFi networks remembered"
+	default 3
+	range 1 8
+	help
+	  Networks entered in the setup portal are kept, most recent first.
+	  Saving one more than this drops the oldest. On boot the device
+	  tries the network it last connected to, then scans and tries the
+	  saved networks it can see (strongest first), then the rest (hidden
+	  networks don't show in a scan).
+
+config WIFI_PROV_SCAN_SHOW
+	int "Nearby networks offered on the setup page"
+	default 5
+	range 1 10
+	help
+	  The setup page lists this many of the strongest networks from the
+	  last scan, as choices, plus a field for typing any other name.
+
+config WIFI_PROV_SCAN_KEEP
+	int "Networks kept from one scan"
+	default 16
+	range 1 32
+	help
+	  Strongest distinct SSIDs kept from a scan. Must cover the page list
+	  and the saved networks, which may be weaker than the top few.
+
+config WIFI_PROV_SCAN_TIMEOUT_MS
+	int "Longest wait for a scan to finish (ms)"
+	default 8000
+	range 1000 30000
+	help
+	  An active scan of the 2.4 GHz channels takes about 2 s. Past this
+	  the results received so far are used.

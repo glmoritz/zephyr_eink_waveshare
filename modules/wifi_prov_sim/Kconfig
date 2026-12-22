@@ -6,3 +6,8 @@ config WIFI_PROV
 	  is already configured by NET_CONFIG_AUTO_INIT, so wifi_prov_start()
 	  simply announces WIFI_PROV_CONNECTED to the application callback
 	  after a short delay.
+
+config WIFI_PROV_SAVED_NETWORKS
+	int "Number of WiFi networks remembered (API parity with wifi_prov)"
+	default 3
+	range 1 8

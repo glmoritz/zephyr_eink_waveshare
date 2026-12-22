@@ -126,6 +126,15 @@ static int auth_reject_streak;
  * note_server_failure). Reset to 0 on any successful server exchange. */
 static int net_fail_streak;
 
+/* No service through the joined WiFi network (no internet, a login page):
+ * since when, 0 while the server answers or WiFi is down. After
+ * switch_after_ms of it the saved networks are cycled (net_service_check);
+ * the wait doubles per switch without service, back to base on a reply. */
+#define NET_SWITCH_BASE_MS ((int64_t)CONFIG_LLSS_NET_SWITCH_AFTER_S * MSEC_PER_SEC)
+#define NET_SWITCH_MAX_MS  ((int64_t)CONFIG_LLSS_NET_SWITCH_MAX_S * MSEC_PER_SEC)
+static int64_t no_service_since;
+static int64_t switch_after_ms = NET_SWITCH_BASE_MS;
+
 /* Liveness-watchdog handle for this thread (CONFIG_LLSS_HW_WATCHDOG); -1 when
  * disabled. Marked idle around the long blocking waits so an intentional poll/
  * sleep wait is never mistaken for a hang. */
@@ -466,7 +475,13 @@ void llss_on_wifi(enum wifi_prov_state state, const char *info)
 
 		snprintf(msg, sizeof(msg), "Modo AP, conecte-se a: %s", ap);
 		ui_log_push(msg);
-		if (wifi_prov_ap_is_recovery()) {
+		if (wifi_prov_ap_is_recovery() && (wifi_prov_saved_count() > 1)) {
+			snprintf(title, sizeof(title), "Nenhuma rede salva por perto");
+			snprintf(body, sizeof(body),
+				 "Acesse a rede Wi-Fi %s e abra http://" WIFI_PROV_AP_IP
+				 " para escolher uma rede nova (o dispositivo lembra ate %d).",
+				 ap, CONFIG_WIFI_PROV_SAVED_NETWORKS);
+		} else if (wifi_prov_ap_is_recovery()) {
 			snprintf(title, sizeof(title), "Impossível conectar em %s",
 				 wifi_prov_get_saved_ssid());
 			snprintf(body, sizeof(body),
@@ -498,16 +513,64 @@ static void session_check_reset(void)
 	}
 }
 
+/* The server could not be reached through the joined network. Only WiFi-up
+ * failures count: WiFi loss is wifi_prov's to handle. */
+static void net_service_lost(void)
+{
+	if (((sys_flag_get() & SYS_FLAG_WIFI_READY) != 0u) && (no_service_since == 0)) {
+		no_service_since = MAX(k_uptime_get(), 1);
+	}
+}
+
+/* The server answered (any HTTP status: the network works). */
+static void net_service_ok(void)
+{
+	no_service_since = 0;
+	switch_after_ms = NET_SWITCH_BASE_MS;
+}
+
+/* Called from the main loop. A network with no internet lets us associate
+ * and get an address, so wifi_prov sees nothing wrong; only we can tell. A
+ * clock that never gets valid counts too: NTP is out there as well, and the
+ * loop doesn't reach the server without it. */
+static void net_service_check(void)
+{
+	uint32_t f = sys_flag_get();
+
+	if ((f & SYS_FLAG_WIFI_READY) == 0u) {
+		no_service_since = 0;
+		return;
+	}
+	if ((f & SYS_FLAG_TIME_VALID) == 0u) {
+		net_service_lost();
+	}
+	if ((no_service_since == 0) ||
+	    ((k_uptime_get() - no_service_since) < switch_after_ms) ||
+	    (wifi_prov_saved_count() < 2)) {
+		return;
+	}
+	LOG_WRN("No server reply through %s for %lld s — trying another saved network",
+		wifi_prov_get_ssid(),
+		(long long)((k_uptime_get() - no_service_since) / MSEC_PER_SEC));
+	ui_log_push("Rede sem internet, tentando outra rede salva...");
+	no_service_since = 0;
+	switch_after_ms = MIN(switch_after_ms * 2, NET_SWITCH_MAX_MS);
+	wifi_prov_network_unusable();
+}
+
 static int session_ensure(void)
 {
 	int32_t rc = llss_session_open();
 
 	if (rc == 0) {
 		session_open = true;
+	} else {
+		net_service_lost();
 	}
 	return rc;
 }
 
+/* Called with every request's result. */
 static void session_close_on_net_error(int rc)
 {
 	/* Auth (-EACCES) and credential (-ENOENT) errors leave the TCP
@@ -515,6 +578,9 @@ static void session_close_on_net_error(int rc)
 	if (rc < 0 && rc != -EACCES && rc != -ENOENT) {
 		llss_session_close();
 		session_open = false;
+		net_service_lost();
+	} else {
+		net_service_ok();
 	}
 }
 
@@ -574,6 +640,13 @@ static void wipe_local_credentials(void)
  * watchdog's offline/backoff escalation. */
 static void note_server_ok(void)
 {
+	/* A status screen put up while the link was down ("Conectando ao
+	 * Wi-Fi", the setup AP) covers the frame we already hold, and only a
+	 * new frame replaced it: back on the same frame, the server answers
+	 * "no change" and the status stayed up for good. */
+	if (ui_status_overlay_visible() && ui_has_server_frame()) {
+		ui_server_status_hide();
+	}
 	net_fail_streak = 0;
 	sys_flag_set(SYS_FLAG_SERVER_ONLINE);
 	net_watchdog_ok();
@@ -1490,6 +1563,7 @@ static void llss_thread_fn(void *arg1, void *arg2, void *arg3)
 		}
 
 		sys_wdt_alive(llss_wdt);
+		net_service_check();
 
 		if ((got == 0U) && ((sys_flag_get() & SYS_FLAG_BATTERY_CRITICAL) != 0u)) {
 			continue; /* critical_hold() at the top */

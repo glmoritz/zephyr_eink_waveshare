@@ -7,12 +7,56 @@ native_sim stub). Screens: `llss_on_wifi()` in `src/llss_thread.c`.
 
 | Situation | What the device does |
 |---|---|
-| No saved WiFi (new unit, or after "forget WiFi") | Opens the setup AP immediately |
-| Saved WiFi, boot | Tries it once from `main()` |
-| Saved WiFi unreachable (at boot or any time later) | Keeps retrying in the background, 2 s doubling to 60 s between attempts. **Opens the setup AP only after `CONFIG_WIFI_PROV_AP_AFTER_S` (15 min) without WiFi.** |
-| Setup AP up, saved network known | Every `CONFIG_WIFI_PROV_AP_RETRY_S` (15 min), if nobody is connected to the AP, closes the AP, tries the saved network once, and reopens the AP if that fails |
-| New credentials entered in the portal | Saved, then tried. If they fail, the AP reopens immediately (the person is probably still there). |
-| "Iniciar AP" on the network screen | Opens the setup AP now. The same 15-minute checks then bring the device back to its saved network if nobody configures it. |
+| No saved WiFi (new unit, or after "forget WiFi") | Scans, then opens the setup AP immediately |
+| Saved WiFi, boot | From `main()`: tries the network it joined last (no scan, the fast common case); if that fails, scans and tries the saved networks in sight, strongest first, then the other saved ones (hidden networks never show in a scan) |
+| No saved network reachable (at boot or any time later) | Keeps retrying the same way in the background, 2 s doubling to 60 s between attempts. **Opens the setup AP only after `CONFIG_WIFI_PROV_AP_AFTER_S` (15 min) without WiFi.** |
+| Setup AP up, saved networks known | Every `CONFIG_WIFI_PROV_AP_RETRY_S` (15 min), if nobody is connected to the AP, closes the AP, scans, tries the saved networks once, and reopens the AP if none works |
+| Network chosen in the portal, in sight | Tried (twice: the first attempt right after the AP closes can fail on a network in plain sight). Saved only if it connects. If it fails, nothing in the list changes and the AP reopens immediately with "Não foi possível conectar em X" on the page (the person is probably still there). Never delete or overwrite a saved network on a failed attempt: the first version did, and a mistyped (or flaky) retry of `tutu` wiped its working password on the bench. |
+| Network chosen in the portal, not in sight | Tried once, then saved for later (e.g. the school's network typed in at home), and the device joins one of the other saved networks |
+| "Iniciar AP" on the network screen | Opens the setup AP now. The same 15-minute checks then bring the device back to a saved network if nobody configures it. |
+| "Sair e voltar às redes salvas" on the page | Closes the AP and joins a saved network now (after only forgetting one, say), instead of at the next 15-minute check |
+
+## Saved networks
+
+Up to `CONFIG_WIFI_PROV_SAVED_NETWORKS` (3), most recently used first, in the
+settings blob `wifi/list`. Saving a 4th drops the oldest; saving a known name
+updates its password. The network that connects moves to the front, so it
+is the one tried first at the next boot (flash is written only when the
+order changes, i.e. when the device has moved). "Esquecer WiFi" on the
+network screen forgets all of them; the setup page forgets one at a time.
+
+Firmware up to 0.5.0 kept one network under `wifi/ssid` + `wifi/pass`. Those
+keys seed the list on the first boot after the update, and are rewritten
+with entry 0 on every change, so an OTA revert or downgrade still connects.
+
+## Driver auto-reconnect is off
+
+`CONFIG_ESP32_WIFI_STA_RECONNECT=n` (board conf; the driver's default is y).
+With it on, the driver retries a lost network forever by itself and answers
+every other connect request with `-EALREADY`, so the device can never move
+to another saved network. Caught on the bench 2026-12-20: banned from
+`tutu_iotezia` at the router, the board kept failing with -120 while `tutu`
+was in sight. With it off the supervisor owns reconnection, and the same
+test moved to `tutu` 15 s after the ban.
+
+## Setup page
+
+`http://192.168.4.1` lists the `CONFIG_WIFI_PROV_SCAN_SHOW` (5) strongest
+networks from the last scan (one line per SSID, at its best access point,
+with signal bars and a lock for secured ones), a field for any other name,
+the password, and the saved networks with a "Esquecer" button each.
+Portuguese with accents: the phone renders it, not the panel. SSIDs are
+HTML-escaped (any nearby AP can name itself `<script>`).
+
+The driver puts the radio in STA mode to scan
+(`CONFIG_ESP32_WIFI_AP_STA_MODE` is off), which would take the AP down, so
+scans happen only while the AP is closed: right before it opens and during
+each periodic check. The list is therefore as old as the AP session (at most
+15 min). Results arrive as `NET_EVENT_WIFI_SCAN_RESULT` events; the scan
+waits for `SCAN_DONE` up to `CONFIG_WIFI_PROV_SCAN_TIMEOUT_MS` and uses what
+arrived otherwise. The scan and page buffers are in PSRAM (DRAM is at ~98.6%);
+the saved list stays in DRAM because flash reads need an internal-DRAM
+destination.
 
 Why the 15-minute delay: after a power cut the device boots in seconds, while
 a home router takes one to two minutes. Before this change, one failed
@@ -37,7 +81,8 @@ The title is drawn in `chicago_18`, which has accents. The body is drawn in
 
 | Why | Title | Body |
 |---|---|---|
-| Saved network unreachable | Impossível conectar em *SSID* | Acesse a rede Wi-Fi *LLSS-XXXXXX* e abra http://192.168.4.1 para configurar uma nova wifi (ou reconfigure sua antiga). |
+| One saved network, unreachable | Impossível conectar em *SSID* | Acesse a rede Wi-Fi *LLSS-XXXXXX* e abra http://192.168.4.1 para configurar uma nova wifi (ou reconfigure sua antiga). |
+| Several saved, none reachable | Nenhuma rede salva por perto | Acesse a rede Wi-Fi *LLSS-XXXXXX* e abra http://192.168.4.1 para escolher uma rede nova (o dispositivo lembra ate 3). |
 | First setup / manual | Configurar Wi-Fi | Acesse a rede Wi-Fi *LLSS-XXXXXX* e abra http://192.168.4.1 para configurar a wifi do dispositivo. |
 
 The AP is open (no password) and named `LLSS-` plus the last three bytes of

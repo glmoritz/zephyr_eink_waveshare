@@ -340,6 +340,22 @@ config LLSS_WATCHDOG_DRY_RUN
 	  escalation is observable without disrupting a capture. Set =n to arm real
 	  reboots.
 
+config LLSS_NET_SWITCH_AFTER_S
+	int "Try another saved WiFi network after this long without the server"
+	default 90
+	help
+	  The joined network gives an address but no way to the server (no
+	  internet, a login page): after this many seconds without a reply
+	  the device tries the other saved networks in sight, and comes back
+	  if none of them joins. Needs two saved networks or more.
+
+config LLSS_NET_SWITCH_MAX_S
+	int "Longest wait between such switches, seconds"
+	default 900
+	help
+	  The wait doubles after each switch that brought no reply (a server
+	  outage looks the same from here), up to this.
+
 config LLSS_WATCHDOG_SOFT_RESET_BASE_S
 	int "Watchdog: first soft reset after this many seconds offline"
 	default 60

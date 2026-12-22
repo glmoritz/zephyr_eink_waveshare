@@ -8,6 +8,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/net/dhcpv4.h>
 #include <zephyr/net/dhcpv4_server.h>
 #include <zephyr/net/dns_resolve.h>
 #include <zephyr/net/net_if.h>
@@ -18,6 +19,11 @@
 #include <zephyr/settings/settings.h>
 
 LOG_MODULE_REGISTER(wifi_prov, LOG_LEVEL_DBG);
+
+/* PSRAM, not zeroed at boot: for buffers that are written before they are
+ * read and are never the destination of a flash read (those must be in
+ * internal DRAM). DRAM is nearly full on this board. */
+#define WIFI_PROV_PSRAM(name) __attribute__((section(".ext_ram_noinit.wifi_prov_" name)))
 
 /* Log every DNS server currently registered in the default resolver context.
  * Called after DHCP so the addresses from option 6 are already populated. */
@@ -110,11 +116,31 @@ static void ensure_dns_context_active(struct net_if *iface)
 }
 
 /* =========================================================================
- * Settings-backed credential storage
+ * Saved networks (settings-backed)
+ *
+ * Up to CONFIG_WIFI_PROV_SAVED_NETWORKS networks, most recently used first:
+ * entry 0 is the one tried first at boot. Stored as one blob, "wifi/list".
+ *
+ * "wifi/ssid" + "wifi/pass" are the single-network keys of firmware up to
+ * 0.5.0. They are read once to seed the list, and kept equal to entry 0 on
+ * every change, so an OTA revert or downgrade still finds a network.
+ *
+ * All buffers are .bss: flash reads need an internal-DRAM destination (an
+ * RTC/PSRAM destination fails with ESP_ERR_NO_MEM, see lease_cache.c).
  * ========================================================================= */
 
-static char stored_ssid[33];
-static char stored_pass[65];
+#define SAVED_MAX CONFIG_WIFI_PROV_SAVED_NETWORKS
+
+struct saved_net {
+	char ssid[33];
+	char pass[65];
+};
+
+static struct saved_net saved[SAVED_MAX];
+static char legacy_ssid[33];
+static char legacy_pass[65];
+/* Portal thread (add/forget), supervisor (promote), device UI (erase). */
+static K_MUTEX_DEFINE(saved_mutex);
 
 static int wifi_settings_set(const char *key, size_t len,
 			    settings_read_cb read_cb, void *cb_arg)
@@ -123,12 +149,28 @@ static int wifi_settings_set(const char *key, size_t len,
 	size_t dst_len = 0;
 	ssize_t r;
 
+	if (!strcmp(key, "list")) {
+		/* A blob written with another SAVED_MAX: keep the whole
+		 * entries that fit, drop the rest. */
+		r = read_cb(cb_arg, saved, MIN(len, sizeof(saved)));
+		if (r < 0) {
+			return (int32_t)r;
+		}
+		for (size_t i = (size_t)r / sizeof(saved[0]); i < SAVED_MAX; i++) {
+			memset(&saved[i], 0, sizeof(saved[i]));
+		}
+		for (size_t i = 0; i < SAVED_MAX; i++) {
+			saved[i].ssid[sizeof(saved[i].ssid) - 1] = '\0';
+			saved[i].pass[sizeof(saved[i].pass) - 1] = '\0';
+		}
+		return 0;
+	}
 	if (!strcmp(key, "ssid")) {
-		dst = stored_ssid;
-		dst_len = sizeof(stored_ssid);
+		dst = legacy_ssid;
+		dst_len = sizeof(legacy_ssid);
 	} else if (!strcmp(key, "pass")) {
-		dst = stored_pass;
-		dst_len = sizeof(stored_pass);
+		dst = legacy_pass;
+		dst_len = sizeof(legacy_pass);
 	} else {
 		return 0;
 	}
@@ -145,57 +187,159 @@ static int wifi_settings_set(const char *key, size_t len,
 SETTINGS_STATIC_HANDLER_DEFINE(wifi_prov_store, "wifi", NULL,
 			       wifi_settings_set, NULL, NULL);
 
+static int saved_count(void)
+{
+	int n = 0;
+
+	while ((n < SAVED_MAX) && (saved[n].ssid[0] != '\0')) {
+		n++;
+	}
+	return n;
+}
+
+static bool have_saved(void)
+{
+	return saved[0].ssid[0] != '\0';
+}
+
+static int saved_find(const char *ssid)
+{
+	for (int i = 0; i < saved_count(); i++) {
+		if (strcmp(saved[i].ssid, ssid) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* Copy entry i out (the list may change under the caller otherwise). */
+static bool saved_get(int i, struct saved_net *out)
+{
+	bool ok = false;
+
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	if ((i >= 0) && (i < saved_count())) {
+		*out = saved[i];
+		ok = true;
+	}
+	k_mutex_unlock(&saved_mutex);
+	return ok;
+}
+
+/* Caller holds saved_mutex. */
+static void saved_persist(void)
+{
+	int32_t rc = settings_save_one("wifi/list", saved, sizeof(saved));
+
+	if (rc) {
+		LOG_ERR("save wifi/list: %d", rc);
+	}
+
+	/* Keep the pre-0.6 keys equal to entry 0 (see above). */
+	if (have_saved()) {
+		(void)settings_save_one("wifi/ssid", saved[0].ssid,
+					strlen(saved[0].ssid) + 1);
+		(void)settings_save_one("wifi/pass", saved[0].pass,
+					strlen(saved[0].pass) + 1);
+	} else {
+		(void)settings_delete("wifi/ssid");
+		(void)settings_delete("wifi/pass");
+	}
+}
+
+/* Move entry i to the front, shifting the ones before it down.
+ * Caller holds saved_mutex. */
+static void saved_move_front(int i, const struct saved_net *e)
+{
+	for (int k = i; k > 0; k--) {
+		saved[k] = saved[k - 1];
+	}
+	saved[0] = *e;
+}
+
 static int creds_init_storage(void)
 {
-	memset(stored_ssid, 0, sizeof(stored_ssid));
-	memset(stored_pass, 0, sizeof(stored_pass));
-	return settings_load_subtree("wifi");
+	memset(saved, 0, sizeof(saved));
+	memset(legacy_ssid, 0, sizeof(legacy_ssid));
+	memset(legacy_pass, 0, sizeof(legacy_pass));
+
+	int rc = settings_load_subtree("wifi");
+
+	if (!have_saved() && legacy_ssid[0]) {
+		/* First boot after the update: seed the list in RAM. It is
+		 * written on its first change. */
+		strncpy(saved[0].ssid, legacy_ssid, sizeof(saved[0].ssid) - 1);
+		strncpy(saved[0].pass, legacy_pass, sizeof(saved[0].pass) - 1);
+	}
+	LOG_INF("%d saved network(s)", saved_count());
+	return rc;
 }
 
-static bool creds_load(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
+/* Save a network as the most recent one: new, or an existing name with a
+ * possibly new password. The oldest drops off a full list. */
+static void saved_add(const char *ssid, const char *pass)
 {
-	if (!stored_ssid[0]) {
-		return false;
+	struct saved_net e = {0};
+
+	strncpy(e.ssid, ssid, sizeof(e.ssid) - 1);
+	strncpy(e.pass, pass, sizeof(e.pass) - 1);
+
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	int i = saved_find(e.ssid);
+
+	if (i < 0) {
+		i = MIN(saved_count(), SAVED_MAX - 1);
+		if (saved[i].ssid[0]) {
+			LOG_INF("Forgetting %s (list full)", saved[i].ssid);
+		}
 	}
-
-	strncpy(ssid, stored_ssid, ssid_sz - 1);
-	ssid[ssid_sz - 1] = '\0';
-	strncpy(pass, stored_pass, pass_sz - 1);
-	pass[pass_sz - 1] = '\0';
-
-	return ssid[0] != '\0';
+	saved_move_front(i, &e);
+	saved_persist();
+	k_mutex_unlock(&saved_mutex);
+	LOG_INF("Saved network %s", e.ssid);
 }
 
-static void creds_save(const char *ssid, const char *pass)
+/* After a successful connection: that network is tried first next boot.
+ * Writes flash only when the order changes (i.e. the device moved). */
+static void saved_promote(const char *ssid)
 {
-	int32_t rc;
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	int i = saved_find(ssid);
 
-	rc = settings_save_one("wifi/ssid", ssid, strlen(ssid) + 1);
-	if (rc) {
-		LOG_ERR("save wifi/ssid: %d", rc);
-		return;
+	if (i > 0) {
+		struct saved_net e = saved[i];
+
+		saved_move_front(i, &e);
+		saved_persist();
 	}
+	k_mutex_unlock(&saved_mutex);
+}
 
-	rc = settings_save_one("wifi/pass", pass, strlen(pass) + 1);
-	if (rc) {
-		LOG_ERR("save wifi/pass: %d", rc);
-		return;
+static void saved_remove(int i)
+{
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	int n = saved_count();
+
+	if ((i >= 0) && (i < n)) {
+		LOG_INF("Forgetting %s", saved[i].ssid);
+		for (int k = i; k < n - 1; k++) {
+			saved[k] = saved[k + 1];
+		}
+		memset(&saved[n - 1], 0, sizeof(saved[n - 1]));
+		saved_persist();
 	}
-
-	strncpy(stored_ssid, ssid, sizeof(stored_ssid) - 1);
-	stored_ssid[sizeof(stored_ssid) - 1] = '\0';
-	strncpy(stored_pass, pass, sizeof(stored_pass) - 1);
-	stored_pass[sizeof(stored_pass) - 1] = '\0';
-	LOG_INF("Credentials saved for SSID: %s", ssid);
+	k_mutex_unlock(&saved_mutex);
 }
 
 static void creds_erase(void)
 {
-	settings_delete("wifi/ssid");
-	settings_delete("wifi/pass");
-	stored_ssid[0] = '\0';
-	stored_pass[0] = '\0';
-	LOG_INF("Credentials erased");
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	memset(saved, 0, sizeof(saved));
+	(void)settings_delete("wifi/list");
+	(void)settings_delete("wifi/ssid");
+	(void)settings_delete("wifi/pass");
+	k_mutex_unlock(&saved_mutex);
+	LOG_INF("All saved networks erased");
 }
 
 /* =========================================================================
@@ -224,7 +368,8 @@ static void set_state(enum wifi_prov_state s, const char *info)
 #define NET_EVENT_WIFI_MASK                                                    \
 	(NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT |    \
 	 NET_EVENT_WIFI_AP_ENABLE_RESULT | NET_EVENT_WIFI_AP_STA_CONNECTED |   \
-	 NET_EVENT_WIFI_AP_STA_DISCONNECTED)
+	 NET_EVENT_WIFI_AP_STA_DISCONNECTED | NET_EVENT_WIFI_SCAN_RESULT |    \
+	 NET_EVENT_WIFI_SCAN_DONE)
 
 static struct net_mgmt_event_callback wifi_cb;
 static struct net_mgmt_event_callback ipv4_cb;
@@ -283,7 +428,6 @@ static void set_default_iface(struct net_if *iface, const char *reason)
  * note project_nvs_rtc_buffer_nomem). .bss, not PSRAM. */
 static char sta_ssid[33];
 static char sta_pass[65];
-static bool sta_creds_valid;
 
 static atomic_t sta_link_up = ATOMIC_INIT(0);
 static K_SEM_DEFINE(sem_reconnect, 0, 1);
@@ -298,6 +442,9 @@ static atomic_t ap_recovery = ATOMIC_INIT(0);
 static atomic_t ap_requested = ATOMIC_INIT(0);
 /* Phones/laptops currently on the setup AP: don't pull it from under them. */
 static atomic_t ap_clients = ATOMIC_INIT(0);
+/* The app found no service through the joined network (wifi_prov_network_
+ * unusable): the supervisor tries the other saved networks in sight. */
+static atomic_t switch_requested = ATOMIC_INIT(0);
 
 /* sta_connect() drives shared state (ssid_cur, ip_str, the association/IP
  * semaphores), so the boot path and the reconnect thread must not run it
@@ -306,6 +453,98 @@ static atomic_t ap_clients = ATOMIC_INIT(0);
 static K_MUTEX_DEFINE(sta_connect_mutex);
 
 static int sta_connect(const char *ssid, const char *pass);
+
+/* =========================================================================
+ * Scan
+ *
+ * Results feed the setup page (the strongest few, as choices) and the choice
+ * of saved network to join. The ESP32 driver puts the radio in STA mode to
+ * scan (CONFIG_ESP32_WIFI_AP_STA_MODE is off), which would take the setup AP
+ * down, so scans run only while the AP is closed: before it opens and during
+ * its periodic checks. The page shows the result of the last one.
+ * ========================================================================= */
+
+#define SCAN_KEEP CONFIG_WIFI_PROV_SCAN_KEEP
+
+struct scan_ap {
+	char ssid[33];
+	int8_t rssi;
+	bool secured;
+};
+
+/* Filled by the event handler during a scan... */
+static struct scan_ap scan_tmp[SCAN_KEEP] WIFI_PROV_PSRAM("scan_tmp");
+static int scan_tmp_n;
+/* ...and published here when it ends. Read by the portal thread, which only
+ * runs while no scan can (the AP is up). */
+static struct scan_ap scan_list[SCAN_KEEP] WIFI_PROV_PSRAM("scan_list");
+static int scan_n;
+
+static struct k_spinlock scan_lock;
+static atomic_t scan_active = ATOMIC_INIT(0);
+static K_SEM_DEFINE(sem_scan_done, 0, 1);
+
+/* Keep the SCAN_KEEP strongest distinct SSIDs, strongest first. A network
+ * with several access points shows once, at its best signal. */
+static void scan_insert(const struct wifi_scan_result *r)
+{
+	if ((r->ssid_length == 0U) || (r->ssid_length > 32U)) {
+		return; /* hidden network */
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&scan_lock);
+	int at = -1;
+
+	for (int i = 0; i < scan_tmp_n; i++) {
+		if ((strlen(scan_tmp[i].ssid) == r->ssid_length) &&
+		    (memcmp(scan_tmp[i].ssid, r->ssid, r->ssid_length) == 0)) {
+			at = i;
+			break;
+		}
+	}
+	if (at >= 0) {
+		if (r->rssi <= scan_tmp[at].rssi) {
+			k_spin_unlock(&scan_lock, key);
+			return;
+		}
+		/* Stronger AP of a listed network: take it out, reinsert. */
+		for (int k = at; k < scan_tmp_n - 1; k++) {
+			scan_tmp[k] = scan_tmp[k + 1];
+		}
+		scan_tmp_n--;
+	}
+
+	int pos = scan_tmp_n;
+
+	while ((pos > 0) && (scan_tmp[pos - 1].rssi < r->rssi)) {
+		pos--;
+	}
+	if (pos < SCAN_KEEP) {
+		int last = MIN(scan_tmp_n, SCAN_KEEP - 1);
+
+		for (int k = last; k > pos; k--) {
+			scan_tmp[k] = scan_tmp[k - 1];
+		}
+		memset(&scan_tmp[pos], 0, sizeof(scan_tmp[pos]));
+		memcpy(scan_tmp[pos].ssid, r->ssid, r->ssid_length);
+		scan_tmp[pos].rssi = r->rssi;
+		scan_tmp[pos].secured = (r->security != WIFI_SECURITY_TYPE_NONE);
+		if (scan_tmp_n < SCAN_KEEP) {
+			scan_tmp_n++;
+		}
+	}
+	k_spin_unlock(&scan_lock, key);
+}
+
+static bool scan_has(const char *ssid)
+{
+	for (int i = 0; i < scan_n; i++) {
+		if (strcmp(scan_list[i].ssid, ssid) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
 
 static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 				uint64_t mgmt_event, struct net_if *iface)
@@ -335,7 +574,7 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 			break;
 		}
 		set_state(WIFI_PROV_DISCONNECTED, ssid_cur);
-		if (sta_creds_valid) {
+		if (have_saved()) {
 			k_sem_give(&sem_reconnect);
 		}
 		break;
@@ -352,6 +591,14 @@ static void wifi_event_handler(struct net_mgmt_event_callback *cb,
 			atomic_dec(&ap_clients);
 		}
 		LOG_INF("Client left AP (%d)", (int)atomic_get(&ap_clients));
+		break;
+	case NET_EVENT_WIFI_SCAN_RESULT:
+		if (atomic_get(&scan_active) && (cb->info != NULL)) {
+			scan_insert((const struct wifi_scan_result *)cb->info);
+		}
+		break;
+	case NET_EVENT_WIFI_SCAN_DONE:
+		k_sem_give(&sem_scan_done);
 		break;
 	default:
 		break;
@@ -501,12 +748,11 @@ static int sta_connect(const char *ssid, const char *pass)
 	strncpy(ssid_cur, ssid, sizeof(ssid_cur) - 1);
 	set_state(WIFI_PROV_CONNECTING, ssid);
 
-	/* Cache for the reconnect thread (see STA auto-reconnect above). */
+	/* The network being tried, for the logs and the setup screen. */
 	strncpy(sta_ssid, ssid, sizeof(sta_ssid) - 1);
 	sta_ssid[sizeof(sta_ssid) - 1] = '\0';
 	strncpy(sta_pass, pass ? pass : "", sizeof(sta_pass) - 1);
 	sta_pass[sizeof(sta_pass) - 1] = '\0';
-	sta_creds_valid = true;
 
 	k_sem_reset(&sem_wifi_connected);
 	k_sem_reset(&sem_ip_ready);
@@ -544,7 +790,8 @@ static int sta_connect(const char *ssid, const char *pass)
 
 	/* The CONNECT_RESULT handler gives sem_wifi_connected on failure too.
 	 * The ESP32 driver does not retry by itself (ESP32_WIFI_STA_RECONNECT
-	 * is off), so after a failed result no address can arrive: return now
+	 * is off in the board conf), so after a failed result no address can
+	 * arrive: return now
 	 * and let the caller retry, instead of sitting out the 25 s IP wait.
 	 * That wait cost 25 s on every cold boot, whose first attempt fails. */
 	if (!atomic_get(&sta_link_up)) {
@@ -607,6 +854,152 @@ static int sta_connect(const char *ssid, const char *pass)
 	return 0;
 }
 
+/* Drop a STA association (or a half-finished attempt) before trying another
+ * network: the driver refuses a connect while it is connecting/connected. */
+static void sta_drop_link(void)
+{
+	if (atomic_get(&sta_link_up)) {
+		struct net_if *sta = net_if_get_wifi_sta();
+
+		(void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT,
+			       sta ? sta : net_if_get_default(), NULL, 0);
+		atomic_set(&sta_link_up, 0);
+	}
+}
+
+/* Scan and publish the result in scan_list. The STA must not be in use and
+ * the AP must be down (the scan switches the radio to STA mode). Callers
+ * hold sta_connect_mutex. On failure scan_list keeps the previous result. */
+static int wifi_scan(void)
+{
+	struct net_if *iface = net_if_get_wifi_sta();
+	struct wifi_scan_params params = {
+		.scan_type = WIFI_SCAN_TYPE_ACTIVE,
+	};
+	k_spinlock_key_t key;
+
+	if (!iface) {
+		iface = net_if_get_default();
+	}
+
+	key = k_spin_lock(&scan_lock);
+	scan_tmp_n = 0;
+	k_spin_unlock(&scan_lock, key);
+	k_sem_reset(&sem_scan_done);
+	atomic_set(&scan_active, 1);
+
+	int rc = net_mgmt(NET_REQUEST_WIFI_SCAN, iface, &params, sizeof(params));
+
+	if (rc) {
+		/* Right after a disconnect the driver may still be leaving
+		 * the network and refuse to scan: once more, a second later. */
+		k_msleep(1000);
+		rc = net_mgmt(NET_REQUEST_WIFI_SCAN, iface, &params, sizeof(params));
+	}
+	if (rc) {
+		atomic_set(&scan_active, 0);
+		LOG_WRN("Scan request failed: %d", rc);
+		return rc;
+	}
+	if (k_sem_take(&sem_scan_done,
+		       K_MSEC(CONFIG_WIFI_PROV_SCAN_TIMEOUT_MS)) != 0) {
+		LOG_WRN("Scan did not finish; using what arrived");
+	}
+	atomic_set(&scan_active, 0);
+
+	key = k_spin_lock(&scan_lock);
+	memcpy(scan_list, scan_tmp, sizeof(scan_list));
+	scan_n = scan_tmp_n;
+	k_spin_unlock(&scan_lock, key);
+
+	LOG_INF("Scan: %d network(s)%s%s", scan_n, scan_n ? ", strongest " : "",
+		scan_n ? scan_list[0].ssid : "");
+	return 0;
+}
+
+/* Join one of the saved networks. Caller holds sta_connect_mutex.
+ *
+ * try_last_first: try entry 0 (the network last joined) before scanning. That
+ * is the boot and router-reboot case, and costs no scan when it works.
+ * skip: an SSID just tried and failed, not to retry (may be NULL).
+ *
+ * Then scan, and try the saved networks in sight, strongest first, then the
+ * other saved ones (a hidden network never shows in a scan). The network
+ * that works becomes entry 0. */
+static int sta_connect_saved(bool try_last_first, const char *skip,
+			     bool sight_only)
+{
+	/* Static: one caller at a time (sta_connect_mutex), and the stacks
+	 * this runs on (main, supervisor) are small. */
+	static struct saved_net e WIFI_PROV_PSRAM("cand_e");
+	static struct saved_net cand[SAVED_MAX] WIFI_PROV_PSRAM("cand");
+	int rc = -ENOENT;
+	char tried[33] = "";
+
+	if (try_last_first && saved_get(0, &e)) {
+		rc = sta_connect(e.ssid, e.pass);
+		if (rc == 0) {
+			return 0;
+		}
+		strncpy(tried, e.ssid, sizeof(tried) - 1);
+	}
+
+	sta_drop_link();
+	(void)wifi_scan();
+
+	/* Order: in sight by signal, then the rest in list order. */
+	int order[SAVED_MAX];
+	int n = 0;
+	bool used[SAVED_MAX] = {false};
+
+	k_mutex_lock(&saved_mutex, K_FOREVER);
+	int count = saved_count();
+
+	for (int s = 0; s < scan_n; s++) {
+		int i = saved_find(scan_list[s].ssid);
+
+		if ((i >= 0) && !used[i]) {
+			used[i] = true;
+			order[n++] = i;
+		}
+	}
+	int in_sight = n;
+
+	for (int i = 0; i < count; i++) {
+		if (!used[i]) {
+			order[n++] = i;
+		}
+	}
+	/* Copy out the entries: the indices are only valid under the lock. */
+	for (int k = 0; k < n; k++) {
+		cand[k] = saved[order[k]];
+	}
+	k_mutex_unlock(&saved_mutex);
+
+	LOG_INF("%d of %d saved network(s) in sight", in_sight, count);
+
+	if (sight_only) {
+		n = in_sight;
+	}
+	for (int k = 0; k < n; k++) {
+		if ((strcmp(cand[k].ssid, tried) == 0) ||
+		    ((skip != NULL) && (strcmp(cand[k].ssid, skip) == 0))) {
+			continue;
+		}
+		sta_drop_link();
+		rc = sta_connect(cand[k].ssid, cand[k].pass);
+		if (rc == 0) {
+			saved_promote(cand[k].ssid);
+			return 0;
+		}
+	}
+	/* Leave sta_ssid naming the most recent network for the setup screen. */
+	if (saved_get(0, &e)) {
+		strncpy(sta_ssid, e.ssid, sizeof(sta_ssid) - 1);
+	}
+	return rc;
+}
+
 
 /* =========================================================================
  * AP mode + DHCP server
@@ -630,7 +1023,19 @@ static int ap_enable(const char *ssid)
 	net_addr_pton(AF_INET, AP_MASK_STR, &mask);
 	net_addr_pton(AF_INET, AP_POOL_STR, &pool);
 
-	net_if_ipv4_addr_add(iface, &addr, NET_ADDR_MANUAL, 0);
+	/* Without AP+STA the AP shares the STA's iface, which holds a single
+	 * IPv4 address. Leaving a network on our own request (sta_drop_link)
+	 * doesn't stop the DHCP client in the driver, so the lease stayed on
+	 * it: 192.168.4.1 didn't fit, the DHCP server refused a pool outside
+	 * the iface's subnet, and phones joined the setup AP with no address.
+	 * Give the lease back first; the driver restarts DHCP on the next
+	 * STA connect. */
+	net_dhcpv4_stop(iface);
+
+	if (net_if_ipv4_addr_add(iface, &addr, NET_ADDR_MANUAL, 0) == NULL) {
+		LOG_ERR("AP: could not set " AP_IP_STR);
+		return -ENOMEM;
+	}
 	net_if_ipv4_set_gw(iface, &addr);
 	net_if_ipv4_set_netmask_by_addr(iface, &addr, &mask);
 
@@ -652,7 +1057,10 @@ static int ap_enable(const char *ssid)
 	}
 
 	set_default_iface(iface, "AP provisioning start");
-	net_dhcpv4_server_start(iface, &pool);
+	ret = net_dhcpv4_server_start(iface, &pool);
+	if (ret != 0) {
+		LOG_ERR("AP: DHCP server did not start: %d", ret);
+	}
 	return 0;
 }
 
@@ -685,41 +1093,47 @@ static void ap_disable(void)
  * Captive portal HTTP server (raw TCP, port 80)
  * ========================================================================= */
 
-static const char FORM_RESPONSE[] =
-	"HTTP/1.1 200 OK\r\n"
-	"Content-Type: text/html\r\n"
-	"Connection: close\r\n"
-	"\r\n"
-	"<!DOCTYPE html><html><head>"
-	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-	"<title>LLSS WiFi Setup</title>"
-	"<style>"
-	"body{font-family:sans-serif;max-width:400px;margin:40px auto;padding:0 20px;background:#f5f5f5}"
-	"h1{color:#333}"
-	"input{width:100%;padding:10px;margin:6px 0;box-sizing:border-box;"
-	"border:1px solid #ccc;border-radius:4px}"
-	"button{width:100%;padding:12px;background:#2196F3;color:#fff;"
-	"border:none;border-radius:4px;font-size:1em;cursor:pointer}"
-	"</style></head><body>"
-	"<h1>LLSS WiFi Setup</h1>"
-	"<p>Connect to your WiFi network to continue setup.</p>"
-	"<form method=\"POST\" action=\"/wifi\">"
-	"<label>Network (SSID):</label>"
-	"<input name=\"ssid\" required maxlength=\"32\" autocomplete=\"off\">"
-	"<label>Password:</label>"
-	"<input name=\"password\" type=\"password\" maxlength=\"64\">"
-	"<button type=\"submit\">Save &amp; Connect</button>"
-	"</form></body></html>\r\n";
+/* The setup page, built per request: the strongest networks from the last
+ * scan as choices, a field for any other name, the password, and the saved
+ * networks with a button to forget each. Portuguese with accents: the phone
+ * renders it, not the panel. */
 
-static const char OK_RESPONSE[] =
+static const char HTTP_OK_HTML[] =
 	"HTTP/1.1 200 OK\r\n"
-	"Content-Type: text/html\r\n"
+	"Content-Type: text/html; charset=utf-8\r\n"
+	"Cache-Control: no-store\r\n"
 	"Connection: close\r\n"
-	"\r\n"
-	"<!DOCTYPE html><html><body>"
-	"<h1>Saved!</h1>"
-	"<p>Connecting to your network. This hotspot will close shortly.</p>"
-	"</body></html>\r\n";
+	"\r\n";
+
+static const char PAGE_HEAD[] =
+	"<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
+	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+	"<title>Configurar Wi-Fi</title><style>"
+	"body{font-family:sans-serif;max-width:420px;margin:24px auto;padding:0 16px;"
+	"background:#f5f5f5;color:#222}"
+	"h1{font-size:1.4em}h2{font-size:1.1em;margin-top:28px}"
+	".net{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #ccc;"
+	"border-radius:6px;padding:12px;margin:6px 0;font-size:1.05em}"
+	".net input[type=radio]{width:20px;height:20px;margin:0}"
+	".net .n{flex:1;overflow-wrap:anywhere}.sig{color:#555;letter-spacing:-2px}"
+	"input[type=text],input[type=password]{width:100%;padding:10px;margin:6px 0;"
+	"box-sizing:border-box;border:1px solid #ccc;border-radius:4px;font-size:1em}"
+	"button{width:100%;padding:12px;background:#2196F3;color:#fff;border:none;"
+	"border-radius:4px;font-size:1em;margin-top:10px}"
+	".err{background:#fdecea;border:1px solid #e57373;padding:10px;border-radius:6px}"
+	".muted{color:#666;font-size:.9em}"
+	".saved{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #ccc;"
+	"border-radius:6px;padding:8px 12px;margin:6px 0}"
+	".saved span{flex:1;overflow-wrap:anywhere}"
+	".saved button{width:auto;margin:0;padding:6px 12px;background:#e53935}"
+	"</style></head><body><h1>Configurar Wi-Fi</h1>";
+
+static const char OK_HEAD[] =
+	"<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">"
+	"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+	"<title>Salvo</title></head>"
+	"<body style=\"font-family:sans-serif;max-width:420px;margin:24px auto;padding:0 16px\">"
+	"<h1>Salvo!</h1><p>Conectando em <b>";
 
 static const char REDIRECT_RESPONSE[] =
 	"HTTP/1.1 302 Found\r\n"
@@ -727,61 +1141,273 @@ static const char REDIRECT_RESPONSE[] =
 	"Connection: close\r\n"
 	"\r\n";
 
+/* The device's own setup AP name, "LLSS-" + the last 3 MAC bytes. */
+static char ap_ssid_buf[33];
+
 static volatile bool portal_got_creds;
+/* "Sair" on the page: close the AP and rejoin a saved network now, instead
+ * of at the next periodic check (e.g. after only forgetting a network). */
+static volatile bool portal_leave;
 static char portal_ssid[33];
 static char portal_pass[65];
+/* A network chosen on the page that was in sight but refused the
+ * connection (most likely a wrong password); shown on the page. */
+static char portal_fail_ssid[33];
 
-static void url_decode(char *s)
+/* Buffered writer for the response (portal thread only). */
+static char out_buf[512] WIFI_PROV_PSRAM("out_buf");
+static size_t out_len;
+static int out_fd = -1;
+
+static void out_flush(void)
 {
-	char *d = s;
+	size_t off = 0;
 
-	while (*s) {
-		if (*s == '+') {
+	while (off < out_len) {
+		ssize_t r = zsock_send(out_fd, out_buf + off, out_len - off, 0);
+
+		if (r <= 0) {
+			break;
+		}
+		off += (size_t)r;
+	}
+	out_len = 0;
+}
+
+static void out_str(const char *str)
+{
+	while (*str != '\0') {
+		if (out_len == sizeof(out_buf)) {
+			out_flush();
+		}
+		out_buf[out_len++] = *str++;
+	}
+}
+
+/* Text from the air (SSIDs) goes through here: any nearby AP can name
+ * itself "<script>...". */
+static void out_esc(const char *str)
+{
+	char one[2] = {0, 0};
+
+	for (; *str != '\0'; str++) {
+		switch (*str) {
+		case '&':  out_str("&amp;");  break;
+		case '<':  out_str("&lt;");   break;
+		case '>':  out_str("&gt;");   break;
+		case '"':  out_str("&quot;"); break;
+		case '\'': out_str("&#39;");  break;
+		default:
+			one[0] = *str;
+			out_str(one);
+			break;
+		}
+	}
+}
+
+static const char *signal_bars(int8_t rssi)
+{
+	if (rssi >= -55) {
+		return "\xe2\x96\x82\xe2\x96\x84\xe2\x96\x86\xe2\x96\x88"; /* ▂▄▆█ */
+	}
+	if (rssi >= -67) {
+		return "\xe2\x96\x82\xe2\x96\x84\xe2\x96\x86";
+	}
+	if (rssi >= -78) {
+		return "\xe2\x96\x82\xe2\x96\x84";
+	}
+	return "\xe2\x96\x82";
+}
+
+static void send_form(int client)
+{
+	char num[24];
+	int shown = MIN(scan_n, CONFIG_WIFI_PROV_SCAN_SHOW);
+
+	out_fd = client;
+	out_len = 0;
+	out_str(HTTP_OK_HTML);
+	out_str(PAGE_HEAD);
+
+	if (portal_fail_ssid[0] != '\0') {
+		out_str("<p class=\"err\">N\xc3\xa3o foi poss\xc3\xadvel conectar em <b>");
+		out_esc(portal_fail_ssid);
+		out_str("</b>. Confira a senha e tente de novo.</p>");
+	}
+
+	out_str("<form method=\"POST\" action=\"/wifi\"><p>Escolha a rede:</p>");
+	for (int i = 0; i < shown; i++) {
+		out_str("<label class=\"net\"><input type=\"radio\" name=\"ssid\" required value=\"");
+		out_esc(scan_list[i].ssid);
+		out_str("\"><span class=\"n\">");
+		out_esc(scan_list[i].ssid);
+		out_str("</span><span class=\"sig\">");
+		out_str(signal_bars(scan_list[i].rssi));
+		out_str("</span>");
+		out_str(scan_list[i].secured ? "\xf0\x9f\x94\x92" : ""); /* 🔒 */
+		out_str("</label>");
+	}
+	if (shown == 0) {
+		out_str("<p class=\"muted\">Nenhuma rede encontrada por perto. "
+			"Digite o nome abaixo.</p>");
+	}
+	out_str("<label class=\"net\"><input type=\"radio\" name=\"ssid\" required value=\"\"");
+	out_str((shown == 0) ? " checked" : "");
+	out_str("><span class=\"n\">Outra rede (digite o nome):"
+		"<input type=\"text\" name=\"other\" maxlength=\"32\" autocomplete=\"off\" "
+		"autocapitalize=\"none\"></span></label>"
+		"<label>Senha:</label>"
+		"<input name=\"password\" type=\"password\" maxlength=\"64\">"
+		"<button type=\"submit\">Salvar e conectar</button></form>");
+
+	int n = saved_count();
+
+	snprintf(num, sizeof(num), " (%d de %d)", n, SAVED_MAX);
+	out_str("<h2>Redes salvas");
+	out_str(num);
+	out_str("</h2>");
+	if (n == 0) {
+		out_str("<p class=\"muted\">Nenhuma ainda.</p>");
+	}
+	for (int i = 0; i < n; i++) {
+		struct saved_net e;
+
+		if (!saved_get(i, &e)) {
+			break;
+		}
+		snprintf(num, sizeof(num), "%d", i);
+		out_str("<form class=\"saved\" method=\"POST\" action=\"/forget\"><span>");
+		out_esc(e.ssid);
+		out_str("</span><input type=\"hidden\" name=\"i\" value=\"");
+		out_str(num);
+		out_str("\"><button type=\"submit\">Esquecer</button></form>");
+	}
+	out_str("<p class=\"muted\">O dispositivo lembra at\xc3\xa9 ");
+	snprintf(num, sizeof(num), "%d", SAVED_MAX);
+	out_str(num);
+	out_str(" redes e entra sozinho na que estiver por perto. Com a lista cheia, "
+		"salvar uma nova esquece a mais antiga. D\xc3\xa1 para salvar uma rede "
+		"que n\xc3\xa3o est\xc3\xa1 por perto (a da escola, por exemplo): "
+		"ela fica guardada para quando chegar l\xc3\xa1.</p>");
+	if (n > 0) {
+		out_str("<form method=\"POST\" action=\"/leave\">"
+			"<button type=\"submit\" style=\"background:#555\">"
+			"Sair e voltar \xc3\xa0s redes salvas</button></form>");
+	}
+	out_str("</body></html>");
+	out_flush();
+}
+
+static void send_saved(int client, const char *ssid)
+{
+	out_fd = client;
+	out_len = 0;
+	out_str(HTTP_OK_HTML);
+	out_str(OK_HEAD);
+	out_esc(ssid);
+	out_str("</b>. Esta rede (");
+	out_esc(ap_ssid_buf);
+	out_str(") vai fechar.</p><p>Se a rede n\xc3\xa3o estiver por perto, ela fica "
+		"salva e o dispositivo volta para uma das outras redes salvas.</p>"
+		"</body></html>");
+	out_flush();
+}
+
+static void url_decode(char *str)
+{
+	char *d = str;
+
+	while (*str) {
+		if (*str == '+') {
 			*d++ = ' ';
-			s++;
-		} else if (*s == '%' && isxdigit((uint8_t)s[1]) &&
-			   isxdigit((uint8_t)s[2])) {
-			char hex[3] = {s[1], s[2], '\0'};
+			str++;
+		} else if (*str == '%' && isxdigit((uint8_t)str[1]) &&
+			   isxdigit((uint8_t)str[2])) {
+			char hex[3] = {str[1], str[2], '\0'};
 			*d++ = (char)strtol(hex, NULL, 16);
-			s += 3;
+			str += 3;
 		} else {
-			*d++ = *s++;
+			*d++ = *str++;
 		}
 	}
 	*d = '\0';
 }
 
-static void parse_form(char *body, char *ssid_out, size_t ssid_sz,
-		       char *pass_out, size_t pass_sz)
+/* Value of one urlencoded form field ("" if absent). Decoded before it is
+ * cut to size: an encoded value is up to three times longer. */
+static void form_field(const char *body, const char *key, char *out, size_t out_sz)
 {
-	ssid_out[0] = '\0';
-	pass_out[0] = '\0';
+	static char enc[3 * 64 + 1] WIFI_PROV_PSRAM("enc");
+	size_t klen = strlen(key);
+	const char *p = body;
 
-	char *tok = strtok(body, "&");
+	out[0] = '\0';
+	while ((p != NULL) && (*p != '\0')) {
+		const char *amp = strchr(p, '&');
+		size_t tlen = (amp != NULL) ? (size_t)(amp - p) : strlen(p);
 
-	while (tok) {
-		if (strncmp(tok, "ssid=", 5) == 0) {
-			strncpy(ssid_out, tok + 5, ssid_sz - 1);
-			ssid_out[ssid_sz - 1] = '\0';
-		} else if (strncmp(tok, "password=", 9) == 0) {
-			strncpy(pass_out, tok + 9, pass_sz - 1);
-			pass_out[pass_sz - 1] = '\0';
+		if ((tlen > klen) && (p[klen] == '=') && (strncmp(p, key, klen) == 0)) {
+			size_t vlen = MIN(tlen - klen - 1U, sizeof(enc) - 1U);
+
+			memcpy(enc, p + klen + 1U, vlen);
+			enc[vlen] = '\0';
+			url_decode(enc);
+			strncpy(out, enc, out_sz - 1U);
+			out[out_sz - 1U] = '\0';
+			return;
 		}
-		tok = strtok(NULL, "&");
+		p = (amp != NULL) ? amp + 1 : NULL;
 	}
-
-	url_decode(ssid_out);
-	url_decode(pass_out);
 }
 
 #define PORTAL_STACK_SIZE 4096
 #define PORTAL_PRIORITY   5
-#define HTTP_BUF_SIZE     1024
+#define HTTP_BUF_SIZE     1536
 
 static K_THREAD_STACK_DEFINE(portal_stack, PORTAL_STACK_SIZE);
 static struct k_thread portal_thread_data;
 static volatile bool portal_running;
-static char http_buf[HTTP_BUF_SIZE];
+static char http_buf[HTTP_BUF_SIZE] WIFI_PROV_PSRAM("http_buf");
+
+/* Read one request: headers, then as much body as Content-Length says (a
+ * phone's POST headers alone can fill most of a TCP segment). Returns the
+ * length read, 0 if nothing. */
+static size_t read_request(int client)
+{
+	size_t len = 0;
+
+	while (len < sizeof(http_buf) - 1U) {
+		ssize_t r = zsock_recv(client, http_buf + len,
+				       sizeof(http_buf) - 1U - len, 0);
+
+		if (r <= 0) {
+			break;
+		}
+		len += (size_t)r;
+		http_buf[len] = '\0';
+
+		char *hdr_end = strstr(http_buf, "\r\n\r\n");
+
+		if (hdr_end == NULL) {
+			continue;
+		}
+		char *cl = strstr(http_buf, "Content-Length:");
+
+		if (cl == NULL) {
+			cl = strstr(http_buf, "content-length:");
+		}
+		if ((cl == NULL) || (cl > hdr_end)) {
+			break; /* no body */
+		}
+		size_t want = (size_t)(hdr_end + 4 - http_buf) +
+			      (size_t)strtoul(cl + 15, NULL, 10);
+
+		if (len >= want) {
+			break;
+		}
+	}
+	return len;
+}
 
 static void captive_portal_thread(void *p1, void *p2, void *p3)
 {
@@ -845,46 +1471,72 @@ static void captive_portal_thread(void *p1, void *p2, void *p3)
 
 		zsock_setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-		ssize_t len = zsock_recv(client, http_buf, sizeof(http_buf) - 1, 0);
-		if (len <= 0) {
+		if (read_request(client) == 0U) {
 			zsock_close(client);
 			continue;
 		}
-		http_buf[len] = '\0';
 
-		bool is_post_wifi = (strstr(http_buf, "POST /wifi") != NULL);
+		bool is_post_wifi = (strncmp(http_buf, "POST /wifi", 10) == 0);
+		bool is_post_forget = (strncmp(http_buf, "POST /forget", 12) == 0);
+		bool is_post_leave = (strncmp(http_buf, "POST /leave", 11) == 0);
 		bool is_get_root = (strncmp(http_buf, "GET / ", 6) == 0) ||
 				   (strncmp(http_buf, "GET /\r", 6) == 0);
+		char *body = strstr(http_buf, "\r\n\r\n");
 
-		if (is_post_wifi) {
-			char *body = strstr(http_buf, "\r\n\r\n");
+		body = (body != NULL) ? body + 4 : NULL;
 
-			if (body) {
-				body += 4;
-				char ssid[33], pass[65];
-				parse_form(body, ssid, sizeof(ssid),
-					   pass, sizeof(pass));
+		if (is_post_wifi && (body != NULL)) {
+			char ssid[33], pass[65];
 
-				if (strlen(ssid) > 0) {
-					zsock_send(client, OK_RESPONSE,
-						   strlen(OK_RESPONSE), 0);
-					zsock_close(client);
-					creds_save(ssid, pass);
-					strncpy(portal_ssid, ssid,
-						sizeof(portal_ssid) - 1);
-					strncpy(portal_pass, pass,
-						sizeof(portal_pass) - 1);
-					portal_got_creds = true;
-					portal_running = false;
-					zsock_close(srv);
-					return;
-				}
+			form_field(body, "ssid", ssid, sizeof(ssid));
+			if (ssid[0] == '\0') {
+				form_field(body, "other", ssid, sizeof(ssid));
 			}
-			zsock_send(client, FORM_RESPONSE,
-				   strlen(FORM_RESPONSE), 0);
+			form_field(body, "password", pass, sizeof(pass));
+
+			if (ssid[0] != '\0') {
+				send_saved(client, ssid);
+				zsock_close(client);
+				/* Not saved yet: the supervisor saves it once it
+				 * connects, or if it is not in sight (kept for
+				 * another place). A failed attempt must not touch
+				 * the list: typing a wrong password for a saved
+				 * network would replace the right one. */
+				strncpy(portal_ssid, ssid, sizeof(portal_ssid) - 1);
+				strncpy(portal_pass, pass, sizeof(portal_pass) - 1);
+				portal_got_creds = true;
+				portal_running = false;
+				zsock_close(srv);
+				return;
+			}
+			send_form(client);
+		} else if (is_post_leave && have_saved()) {
+			out_fd = client;
+			out_len = 0;
+			out_str(HTTP_OK_HTML);
+			out_str("<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+				"<meta name=\"viewport\" content=\"width=device-width,"
+				"initial-scale=1\"></head><body style=\"font-family:"
+				"sans-serif;margin:24px\"><h1>Ok!</h1><p>Esta rede vai "
+				"fechar e o dispositivo volta para as redes salvas.</p>"
+				"</body></html>");
+			out_flush();
+			zsock_close(client);
+			portal_leave = true;
+			portal_running = false;
+			zsock_close(srv);
+			return;
+		} else if (is_post_forget && (body != NULL)) {
+			char idx[4];
+
+			form_field(body, "i", idx, sizeof(idx));
+			if (idx[0] != '\0') {
+				saved_remove((int)strtol(idx, NULL, 10));
+			}
+			zsock_send(client, REDIRECT_RESPONSE,
+				   strlen(REDIRECT_RESPONSE), 0);
 		} else if (is_get_root) {
-			zsock_send(client, FORM_RESPONSE,
-				   strlen(FORM_RESPONSE), 0);
+			send_form(client);
 		} else {
 			zsock_send(client, REDIRECT_RESPONSE,
 				   strlen(REDIRECT_RESPONSE), 0);
@@ -911,6 +1563,7 @@ static void portal_start(void)
 
 	portal_running = true;
 	portal_got_creds = false;
+	portal_leave = false;
 
 	k_thread_create(&portal_thread_data, portal_stack, PORTAL_STACK_SIZE,
 			captive_portal_thread, NULL, NULL, NULL,
@@ -939,8 +1592,6 @@ static void portal_stop(void)
 #define AP_AFTER_MS ((int64_t)CONFIG_WIFI_PROV_AP_AFTER_S * MSEC_PER_SEC)
 #define AP_RETRY_MS ((int64_t)CONFIG_WIFI_PROV_AP_RETRY_S * MSEC_PER_SEC)
 
-static char ap_ssid_buf[33];
-
 static void ap_ssid_init(void)
 {
 	struct net_if *iface = net_if_get_wifi_sap();
@@ -955,16 +1606,8 @@ static void ap_ssid_init(void)
 		 ll->addr[3], ll->addr[4], ll->addr[5]);
 }
 
-static int sta_connect_locked(const char *ssid, const char *pass)
-{
-	k_mutex_lock(&sta_connect_mutex, K_FOREVER);
-	int rc = sta_connect(ssid, pass);
-	k_mutex_unlock(&sta_connect_mutex);
-	return rc;
-}
-
 /* Run the setup AP until the device is connected again: through the portal
- * (new credentials) or because a periodic check finds the saved network back.
+ * (new credentials) or because a periodic check finds a saved network.
  * Loops instead of recursing: an earlier design re-entered the AP path
  * recursively on each failure and leaked a stack frame per retry. */
 static void run_setup_ap(bool recovery)
@@ -972,16 +1615,15 @@ static void run_setup_ap(bool recovery)
 	atomic_set(&ap_requested, 0);
 	atomic_set(&ap_recovery, recovery ? 1 : 0);
 	atomic_set(&ap_mode, 1);
+	portal_fail_ssid[0] = '\0';
 	ap_ssid_init();
 
-	/* No AP+STA concurrency on this build: drop the STA link first. */
-	if (atomic_get(&sta_link_up)) {
-		struct net_if *sta = net_if_get_wifi_sta();
-
-		(void)net_mgmt(NET_REQUEST_WIFI_DISCONNECT,
-			       sta ? sta : net_if_get_default(), NULL, 0);
-		atomic_set(&sta_link_up, 0);
-	}
+	/* No AP+STA concurrency on this build: drop the STA link first, and
+	 * scan now, while the AP is down, for the page's list of networks. */
+	k_mutex_lock(&sta_connect_mutex, K_FOREVER);
+	sta_drop_link();
+	(void)wifi_scan();
+	k_mutex_unlock(&sta_connect_mutex);
 
 	while (true) {
 		LOG_INF("Starting AP: %s%s", ap_ssid_buf,
@@ -997,10 +1639,10 @@ static void run_setup_ap(bool recovery)
 
 		const int64_t check_at = k_uptime_get() + AP_RETRY_MS;
 
-		while (!portal_got_creds) {
-			/* Periodic check of the saved network: only when there is
-			 * one, and never while someone is on the setup page. */
-			if (sta_creds_valid && k_uptime_get() >= check_at &&
+		while (!portal_got_creds && !portal_leave) {
+			/* Periodic check of the saved networks: only when there
+			 * are some, and never while someone is on the page. */
+			if (have_saved() && k_uptime_get() >= check_at &&
 			    atomic_get(&ap_clients) == 0) {
 				break;
 			}
@@ -1011,29 +1653,68 @@ static void run_setup_ap(bool recovery)
 		ap_disable();
 
 		int rc;
+		bool reopen_now = false;
 
+		k_mutex_lock(&sta_connect_mutex, K_FOREVER);
 		if (portal_got_creds) {
-			LOG_INF("Setup AP: trying new network %s", portal_ssid);
-			rc = sta_connect_locked(portal_ssid, portal_pass);
+			bool in_sight = scan_has(portal_ssid);
+
+			LOG_INF("Setup AP: trying new network %s%s", portal_ssid,
+				in_sight ? "" : " (not in the last scan)");
+			rc = sta_connect(portal_ssid, portal_pass);
+			if ((rc != 0) && in_sight) {
+				/* The first attempt right after the AP closes
+				 * can fail on a network in plain sight (seen:
+				 * "AP not found" on the strongest one). */
+				LOG_WRN("%s failed (%d), once more", portal_ssid, rc);
+				sta_drop_link();
+				k_msleep(1000);
+				rc = sta_connect(portal_ssid, portal_pass);
+			}
+			if (rc == 0) {
+				saved_add(portal_ssid, portal_pass);
+				portal_fail_ssid[0] = '\0';
+			} else if (in_sight) {
+				/* In sight but refused twice: most likely a
+				 * wrong password, and the person is still at
+				 * the page. Not saved; reopen now and say so. */
+				strncpy(portal_fail_ssid, portal_ssid,
+					sizeof(portal_fail_ssid) - 1);
+				reopen_now = true;
+			} else {
+				/* Not in sight: kept for another place (the
+				 * school's network entered at home). Join one
+				 * of the other saved networks meanwhile. */
+				saved_add(portal_ssid, portal_pass);
+				sta_drop_link();
+				rc = sta_connect_saved(false, portal_ssid, false);
+			}
 		} else {
-			LOG_INF("Setup AP: checking whether %s is back", sta_ssid);
-			rc = sta_connect_locked(sta_ssid, sta_pass);
+			LOG_INF("Setup AP: %s, looking for a saved network",
+				portal_leave ? "left from the page" : "periodic check");
+			rc = sta_connect_saved(false, NULL, false);
 		}
+		if (rc != 0) {
+			sta_drop_link();
+		}
+		k_mutex_unlock(&sta_connect_mutex);
 
 		if (rc == 0) {
 			LOG_INF("Connected; setup AP closed");
+			portal_fail_ssid[0] = '\0';
 			atomic_set(&ap_recovery, 0);
 			atomic_set(&ap_mode, 0);
 			return;
 		}
 
-		/* sta_connect() cached what it tried as the saved network. */
-		LOG_WRN("%s unreachable — reopening setup AP", sta_ssid);
+		LOG_WRN("%s — reopening setup AP", reopen_now ?
+			"new network refused the connection" :
+			"no saved network reachable");
 		atomic_set(&ap_recovery, 1);
 	}
 }
 
-/* Keep retrying the saved network; open the setup AP after AP_AFTER_MS. */
+/* Keep retrying the saved networks; open the setup AP after AP_AFTER_MS. */
 static void sta_keep_trying(void)
 {
 	const int64_t down_since = k_uptime_get();
@@ -1044,8 +1725,7 @@ static void sta_keep_trying(void)
 	 * a slow/failed DHCP, so sta_connect() returns an error while
 	 * sta_link_up is already 1. */
 	while (prov_state != WIFI_PROV_CONNECTED) {
-		LOG_WRN("WiFi not fully up — retrying %s in %u s",
-			sta_ssid, backoff_s);
+		LOG_WRN("WiFi not fully up — retrying in %u s", backoff_s);
 		/* Interruptible sleep: a setup-AP request gives the semaphore. */
 		(void)k_sem_take(&sem_reconnect, K_SECONDS(backoff_s));
 
@@ -1056,6 +1736,9 @@ static void sta_keep_trying(void)
 		if (prov_state == WIFI_PROV_CONNECTED) {
 			return; /* recovered on its own (driver roam) */
 		}
+		if (!have_saved()) {
+			return; /* forgotten meanwhile */
+		}
 		if (k_uptime_get() - down_since >= AP_AFTER_MS) {
 			LOG_WRN("No WiFi for %d s — opening the setup AP",
 				CONFIG_WIFI_PROV_AP_AFTER_S);
@@ -1063,13 +1746,48 @@ static void sta_keep_trying(void)
 			return;
 		}
 
-		if (sta_connect_locked(sta_ssid, sta_pass) == 0) {
+		k_mutex_lock(&sta_connect_mutex, K_FOREVER);
+		int rc = sta_connect_saved(true, NULL, false);
+
+		k_mutex_unlock(&sta_connect_mutex);
+		if (rc == 0) {
 			LOG_INF("WiFi reconnected to %s", sta_ssid);
 			return;
 		}
 
 		backoff_s = MIN(backoff_s * 2U, RECONNECT_MAX_S);
 	}
+}
+
+/* The joined network gives no service (no internet, a login page): try the
+ * other saved networks in sight; with none, or none joined, go back to the one
+ * we left, so the device never ends up with no network at all. */
+static void sta_switch_network(void)
+{
+	char left[sizeof(sta_ssid)];
+
+	if ((prov_state != WIFI_PROV_CONNECTED) || (saved_count() < 2)) {
+		return;
+	}
+
+	k_mutex_lock(&sta_connect_mutex, K_FOREVER);
+	strncpy(left, sta_ssid, sizeof(left) - 1);
+	left[sizeof(left) - 1] = '\0';
+	LOG_WRN("No service through %s — trying the other saved networks", left);
+
+	int rc = sta_connect_saved(false, left, true);
+
+	if (rc != 0) {
+		LOG_WRN("No other saved network joined — back to %s", left);
+		sta_drop_link();
+		rc = sta_connect_saved(true, NULL, false);
+	}
+	k_mutex_unlock(&sta_connect_mutex);
+
+	if (rc == 0) {
+		LOG_INF("Now on %s", sta_ssid);
+	}
+	/* On failure the disconnect event has already queued sta_keep_trying. */
 }
 
 static void wifi_supervisor_thread(void *a, void *b, void *c)
@@ -1081,7 +1799,9 @@ static void wifi_supervisor_thread(void *a, void *b, void *c)
 
 		if (atomic_get(&ap_requested)) {
 			run_setup_ap(false);
-		} else if (sta_creds_valid && prov_state != WIFI_PROV_CONNECTED) {
+		} else if (atomic_cas(&switch_requested, 1, 0)) {
+			sta_switch_network();
+		} else if (have_saved() && prov_state != WIFI_PROV_CONNECTED) {
 			sta_keep_trying();
 		}
 	}
@@ -1117,24 +1837,38 @@ void wifi_prov_init(wifi_prov_cb_t cb)
 
 void wifi_prov_start(void)
 {
-	char ssid[33], pass[65];
-
-	if (!creds_load(ssid, sizeof(ssid), pass, sizeof(pass))) {
-		LOG_INF("No stored creds — entering AP config mode");
+	if (!have_saved()) {
+		LOG_INF("No saved network — entering AP config mode");
 		wifi_prov_start_ap();
 		return;
 	}
 
-	LOG_INF("Stored creds SSID=%s, trying STA...", ssid);
-	if (sta_connect_locked(ssid, pass) == 0) {
+	/* The network joined last first (no scan when it works: the common
+	 * boot), then the others by scan. */
+	LOG_INF("%d saved network(s), trying %s first", saved_count(),
+		saved[0].ssid);
+	k_mutex_lock(&sta_connect_mutex, K_FOREVER);
+	int rc = sta_connect_saved(true, NULL, false);
+
+	k_mutex_unlock(&sta_connect_mutex);
+	if (rc == 0) {
 		return;
 	}
 
 	/* Not the setup AP yet: the router may simply be slower to boot than
 	 * we are. The supervisor keeps trying and opens the AP after
 	 * CONFIG_WIFI_PROV_AP_AFTER_S. */
-	LOG_WRN("STA failed at boot — retrying; setup AP after %d s without WiFi",
+	LOG_WRN("No saved network joined at boot — retrying; setup AP after %d s without WiFi",
 		CONFIG_WIFI_PROV_AP_AFTER_S);
+	k_sem_give(&sem_reconnect);
+}
+
+void wifi_prov_network_unusable(void)
+{
+	if (atomic_get(&ap_mode) || (prov_state != WIFI_PROV_CONNECTED)) {
+		return;
+	}
+	atomic_set(&switch_requested, 1);
 	k_sem_give(&sem_reconnect);
 }
 
@@ -1151,6 +1885,7 @@ enum wifi_prov_state wifi_prov_get_state(void) { return prov_state; }
 const char *wifi_prov_get_ip(void)             { return ip_str; }
 const char *wifi_prov_get_ssid(void)           { return ssid_cur; }
 void wifi_prov_clear_credentials(void)         { creds_erase(); }
-const char *wifi_prov_get_saved_ssid(void)     { return stored_ssid; }
+const char *wifi_prov_get_saved_ssid(void)     { return saved[0].ssid; }
+int wifi_prov_saved_count(void)                { return saved_count(); }
 const char *wifi_prov_get_ap_ssid(void)        { return ap_ssid_buf; }
 bool wifi_prov_ap_is_recovery(void)            { return atomic_get(&ap_recovery) != 0; }

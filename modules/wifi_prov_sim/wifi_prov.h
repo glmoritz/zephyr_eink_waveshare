@@ -39,12 +39,23 @@ void wifi_prov_start(void);
  */
 void wifi_prov_start_ap(void);
 
+/**
+ * The app gets no service through the joined network (no internet, a login
+ * page). Non-blocking: the supervisor tries the other saved networks in sight
+ * and comes back to this one if none joins. Ignored with fewer than two saved
+ * networks, while not connected, or while the setup AP is up.
+ */
+void wifi_prov_network_unusable(void);
+
 enum wifi_prov_state wifi_prov_get_state(void);
 const char *wifi_prov_get_ip(void);
 const char *wifi_prov_get_ssid(void);
 
-/** SSID of the saved network ("" if none). */
+/** SSID of the saved network joined last, tried first at boot ("" if none). */
 const char *wifi_prov_get_saved_ssid(void);
+
+/** Number of saved networks (up to CONFIG_WIFI_PROV_SAVED_NETWORKS). */
+int wifi_prov_saved_count(void);
 
 /** SSID of the device's own setup AP ("" until it has been opened). */
 const char *wifi_prov_get_ap_ssid(void);
@@ -55,6 +66,7 @@ const char *wifi_prov_get_ap_ssid(void);
  */
 bool wifi_prov_ap_is_recovery(void);
 
+/** Forget every saved network. */
 void wifi_prov_clear_credentials(void);
 
 #endif /* WIFI_PROV_H_ */
