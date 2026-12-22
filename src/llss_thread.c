@@ -1378,8 +1378,11 @@ static void prefetch_pending_strips(void)
 					latest_bottom_enabled_mask);
 }
 
-static enum app_state do_fetch_frame(void)
+/* Download last_frame_id and hand it to the display. *shown says whether the
+ * display took it; false on every failure. */
+static enum app_state fetch_and_show_frame(bool *shown)
 {
+	*shown = false;
 	ui_log_push("Baixando tela...");
 	if (!ui_has_server_frame()) {
 		ui_server_status_show(ICON_SYNC,
@@ -1453,6 +1456,7 @@ static enum app_state do_fetch_frame(void)
 		if (drc < 0) {
 			LOG_ERR("Frame submit failed: %d", drc);
 		}
+		*shown = (drc >= 0);
 	}
 
 	/* Frame is on the wire to the panel — opportunistically pull the
@@ -1468,6 +1472,27 @@ static enum app_state do_fetch_frame(void)
 	}
 
 	return STATE_POLLING;
+}
+
+/*
+ * last_frame_id is what every poll tells the server we have, and it is set
+ * before the download. If the download fails it must not stay: the server
+ * would answer "nothing new" from then on, and the screen would keep the old
+ * frame (and the pressed key) until something else changed. Forgetting it
+ * makes the next poll offer the current frame again.
+ */
+static enum app_state do_fetch_frame(void)
+{
+	bool shown;
+	enum app_state next = fetch_and_show_frame(&shown);
+
+	if (!shown) {
+		LOG_WRN("Frame %s not shown: the next poll asks for it again",
+			last_frame_id);
+		last_frame_id[0] = '\0';
+		ui_press_feedback_clear();
+	}
+	return next;
 }
 
 /* =========================================================================
