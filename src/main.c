@@ -25,6 +25,7 @@
 #if defined(CONFIG_POWER_CYCLE)
 #include "power_cycle.h"
 #endif
+#include "keymap.h"
 #include "llss_thread.h"
 #include "wifi_prov.h"
 
@@ -51,6 +52,7 @@ int main(void)
 	if (rc) {
 		LOG_ERR("settings_subsys_init failed: %d", rc);
 	} else {
+		(void)keymap_load();
 		rc = settings_load_subtree("alarm");
 		if (rc) {
 			LOG_ERR("settings_load_subtree(alarm) failed: %d", rc);

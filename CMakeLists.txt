@@ -19,6 +19,7 @@ target_sources(app PRIVATE
     src/main.c
     src/system_flags.c
     src/input_events.c
+    src/keymap.c
     src/shtc3_thread.c
     src/display_thread.c
     src/device_ui.c

@@ -8,7 +8,7 @@
 
 		/* Top row on MCP23017 port B, top cells 1-7 (cell 0, btn9, has no key).
 		 * Left to right: GPB7, GPB6, GPB5, GPB4, then GPB2, GPB1, GPB3 as
-		 * wired; GPB0 is free. Keys are named by position (input_events.h):
+		 * wired; GPB0 has no key here (see btn_b0). Keys are named by position (input_events.h):
 		 * zephyr,code F<n> is key btn<n>. btn10 is the device-menu chevron. */
 		btn10: btn10 {
 			gpios = <&mcp23017 15 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
@@ -50,6 +50,14 @@
 			gpios = <&mcp23017 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			label = "BTN16";
 			zephyr,code = <INPUT_KEY_F16>;
+		};
+
+		/* No key in this wiring: the code maps to no button unless the key
+		 * remap (src/keymap.c, which mirrors these pins) gives it one. */
+		btn_b0: btn_b0 {
+			gpios = <&mcp23017 8 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "GPB0";
+			zephyr,code = <INPUT_KEY_F17>;
 		};
 
 		/* MCP23017 buttons — 8 bottom row keys. The row is wired right to left

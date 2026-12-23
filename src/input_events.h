@@ -60,6 +60,9 @@ enum ui_btn ui_btn_from_keycode(int keycode);
 /** Map a logical button to its Zephyr INPUT_KEY_* code, or -1. */
 int ui_btn_to_keycode(enum ui_btn btn);
 
+/** Map a key number (1..8, 10..16) to a logical button, or UI_BTN_NONE. */
+enum ui_btn ui_btn_from_number(long n);
+
 /** Map a key name ("BTN_13", "13" or "menu") to a logical button. */
 enum ui_btn ui_btn_from_name(const char *name);
 

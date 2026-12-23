@@ -8,4 +8,5 @@ project(test_input_events)
 
 set(FW ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_include_directories(app PRIVATE ${FW}/src)
-target_sources(app PRIVATE src/test_input_events.c ${FW}/src/input_events.c)
+target_sources(app PRIVATE src/test_input_events.c src/test_keymap.c
+    ${FW}/src/input_events.c ${FW}/src/keymap.c)

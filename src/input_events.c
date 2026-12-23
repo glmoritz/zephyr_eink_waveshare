@@ -72,7 +72,7 @@ int ui_btn_to_keycode(enum ui_btn btn)
 }
 
 /* Key number 1..16 → logical button; 9 (no key) and anything else → NONE. */
-static enum ui_btn btn_from_number(long n)
+enum ui_btn ui_btn_from_number(long n)
 {
 	if (n >= 1 && n <= 8) {
 		return (enum ui_btn)(UI_BTN_1 + (n - 1));
@@ -100,7 +100,7 @@ enum ui_btn ui_btn_from_name(const char *name)
 	if (end == digits || *end != '\0') {
 		return UI_BTN_NONE;
 	}
-	return btn_from_number(n);
+	return ui_btn_from_number(n);
 }
 
 const char *ui_btn_llss_name(enum ui_btn btn)

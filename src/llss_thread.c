@@ -27,6 +27,7 @@
 #include "device_ui.h"
 #include "display_thread.h"
 #include "input_events.h"
+#include "keymap.h"
 #include "llss_client.h"
 #include "llss_ota.h"
 #include "llss_storage.h"
@@ -160,10 +161,10 @@ struct button_event {
 
 K_MSGQ_DEFINE(btn_queue, sizeof(struct button_event), 8, 4);
 
-/* One slot per mapped key (enum ui_btn). Unmapped codes never reach the
- * slot table. With fewer slots than keys, the keys pressed last after the
+/* One slot per expander pin: slots go by the raw key code. Unmapped codes
+ * never take a slot. With fewer slots than keys, the keys pressed last after the
  * table filled were dropped (it was 12 for 13 keys, then 15). */
-#define KEY_SLOTS UI_BTN_COUNT
+#define KEY_SLOTS KEYMAP_PINS
 
 /* Per-key state machine.  LONG_PRESS fires from a delayable work after
  * LONG_PRESS_MS of continuous hold; release that arrives before the work
@@ -176,7 +177,8 @@ enum key_state {
 };
 
 struct key_slot {
-	int32_t                   code;     /* 0 = free */
+	int32_t                   code;     /* raw key code, 0 = free */
+	enum ui_btn               btn;      /* logical button, latched at press */
 	atomic_t                  state;
 	uint32_t                  press_t_ms;
 	struct k_work_delayable   long_work;
@@ -184,7 +186,8 @@ struct key_slot {
 
 static struct key_slot key_slots[KEY_SLOTS];
 
-static struct key_slot *find_slot(int32_t code)
+/* Only a press takes a new slot; a release finds its press's, or NULL. */
+static struct key_slot *find_slot(int32_t code, bool press)
 {
 	struct key_slot *free_slot = NULL;
 
@@ -192,7 +195,7 @@ static struct key_slot *find_slot(int32_t code)
 		if (key_slots[i].code == code) {
 			return &key_slots[i];
 		}
-		if (!free_slot && key_slots[i].code == 0) {
+		if (press && !free_slot && key_slots[i].code == 0) {
 			free_slot = &key_slots[i];
 		}
 	}
@@ -202,10 +205,8 @@ static struct key_slot *find_slot(int32_t code)
 	return free_slot;
 }
 
-static void enqueue_event(int32_t code, enum ui_evt evt)
+static void enqueue_event(enum ui_btn btn, enum ui_evt evt)
 {
-	enum ui_btn btn = ui_btn_from_keycode(code);
-
 	if (btn == UI_BTN_NONE) {
 		return;
 	}
@@ -226,8 +227,8 @@ static void enqueue_event(int32_t code, enum ui_evt evt)
 
 	struct button_event bev = { .btn = btn, .evt = evt };
 
-	LOG_INF("BTNTRACE enqueue code=%d evt=%d t=%u",
-		(int)code, (int)evt, k_uptime_get_32());
+	LOG_INF("BTNTRACE enqueue btn=%d evt=%d t=%u",
+		(int)btn, (int)evt, k_uptime_get_32());
 
 	k_msgq_put(&btn_queue, &bev, K_NO_WAIT);
 }
@@ -242,7 +243,7 @@ static void long_press_handler(struct k_work *work)
 	LOG_INF("BTNTRACE longfire code=%d dt=%u t=%u",
 		(int)slot->code, now - slot->press_t_ms, now);
 	if (atomic_cas(&slot->state, KEY_PRESSED, KEY_LONG_FIRED)) {
-		enqueue_event(slot->code, UI_EVT_LONG_PRESS);
+		enqueue_event(slot->btn, UI_EVT_LONG_PRESS);
 	}
 }
 
@@ -264,17 +265,22 @@ static void on_input(struct input_event *evt, void *user_data)
 		return;
 	}
 
-	if (ui_btn_from_keycode(evt->code) == UI_BTN_NONE) {
+	/* A release goes by what its press latched, so a remap changed while the
+	 * key is held cannot leave the slot pressed. */
+	enum ui_btn btn = keymap_translate(evt->code);
+
+	if ((evt->value != 0) && (btn == UI_BTN_NONE)) {
 		return;
 	}
 
-	struct key_slot *slot = find_slot(evt->code);
+	struct key_slot *slot = find_slot(evt->code, evt->value != 0);
 
 	if (!slot) {
 		return;
 	}
 
 	if (evt->value != 0) {
+		slot->btn = btn;
 		slot->press_t_ms = k_uptime_get_32();
 		LOG_INF("BTNTRACE input press code=%d t=%u",
 			(int)evt->code, slot->press_t_ms);
@@ -295,7 +301,7 @@ static void on_input(struct input_event *evt, void *user_data)
 		 * and the two take roughly the same time. The display loop drops a
 		 * stale feedback request if a real server frame landed meanwhile,
 		 * so the frame always wins the panel. */
-		ui_press_feedback_request(ui_btn_from_keycode(evt->code));
+		ui_press_feedback_request(btn);
 		return;
 	}
 
@@ -309,7 +315,7 @@ static void on_input(struct input_event *evt, void *user_data)
 	k_work_cancel_delayable(&slot->long_work);
 
 	if (atomic_cas(&slot->state, KEY_PRESSED, KEY_IDLE)) {
-		enqueue_event(slot->code, UI_EVT_PRESS);
+		enqueue_event(slot->btn, UI_EVT_PRESS);
 	} else {
 		atomic_set(&slot->state, KEY_IDLE);
 	}
@@ -366,7 +372,8 @@ static int shell_btn(const struct shell *sh, size_t argc, char **argv,
 
 	LOG_INF("BTNTRACE shell release_send code=%d t=%u",
 		(int)code, k_uptime_get_32());
-	enqueue_event(code, long_press ? UI_EVT_LONG_PRESS : UI_EVT_PRESS);
+	enqueue_event(ui_btn_from_keycode(code),
+		      long_press ? UI_EVT_LONG_PRESS : UI_EVT_PRESS);
 	LOG_INF("BTNTRACE shell release_done code=%d t=%u rc=0",
 		(int)code, k_uptime_get_32());
 
